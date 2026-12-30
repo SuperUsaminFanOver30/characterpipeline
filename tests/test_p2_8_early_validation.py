@@ -5,15 +5,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
 ABE_CFG = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline.config import load_config, validate_config
 from character_pipeline.config_generator import derive_draft_from_dumps, verify_draft_independent
 
 
+@requires_fixtures
 class HeadBundleValidationTests(unittest.TestCase):
     def _raw_cfg(self):
         return json.loads(ABE_CFG.read_text())
@@ -24,7 +26,7 @@ class HeadBundleValidationTests(unittest.TestCase):
         return load_config(path)
 
     def test_head_bundles_requires_exactly_two_distinct_allowed_stems(self):
-        with tempfile.TemporaryDirectory(prefix='p28_heads_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p28_heads_') as td:
             td = Path(td)
             base = self._raw_cfg()
             good_heads = base['animation']['head_bundles']
@@ -45,13 +47,14 @@ class HeadBundleValidationTests(unittest.TestCase):
                         self._load_raw(raw, td)
 
 
+@requires_fixtures
 class ExternalSourceRootPolicyTests(unittest.TestCase):
     def _fixture_source_files(self):
         source = FIXTURES / 'models/Takamori Aiko/Reception Of Smiles'
         return sorted(p.name for p in source.glob('*.unity3d'))
 
     def test_absolute_external_roots_validate_but_parent_traversal_and_missing_dirs_fail(self):
-        with tempfile.TemporaryDirectory(prefix='p28_roots_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p28_roots_') as td:
             td = Path(td)
             ext_src = td / 'External Character' / 'External Costume'
             ext_src.mkdir(parents=True)
@@ -91,7 +94,7 @@ class ExternalSourceRootPolicyTests(unittest.TestCase):
         dumps = run / 'stages/02_analysis/dumps/character'
         if not (extracted.is_dir() and dumps.is_dir()):
             self.skipTest('M10 fixture dumps not present')
-        with tempfile.TemporaryDirectory(prefix='p28_external_derive_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p28_external_derive_') as td:
             td = Path(td)
             ext_src = td / 'External Character' / 'External Costume'
             ext_src.mkdir(parents=True)

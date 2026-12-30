@@ -8,9 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.util import workspace_root, json_hash, sha256_file, tree_manifest
 from character_pipeline.config import load_config
 from character_pipeline.runner import (
@@ -28,7 +29,7 @@ from character_pipeline.shared_project import (
 
 class WorkspaceLayoutTests(unittest.TestCase):
     def test_workspace_root_override_and_env(self):
-        with tempfile.TemporaryDirectory(prefix='wsroot_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='wsroot_') as td:
             td = Path(td)
             old = os.environ.get('CHARACTER_PIPELINE_WORKSPACE')
             try:
@@ -36,15 +37,16 @@ class WorkspaceLayoutTests(unittest.TestCase):
                 os.environ['CHARACTER_PIPELINE_WORKSPACE'] = str(td / 'envws')
                 self.assertEqual(workspace_root(), (td / 'envws').resolve())
                 self.assertEqual(workspace_root(str(td / 'explicit')), (td / 'explicit').resolve())
-                self.assertEqual(default_config_path(Path('/tmp/whatever'), 'costume_x'),
+                self.assertEqual(default_config_path(Path(td) / 'whatever', 'costume_x'),
                                  (td / 'envws').resolve() / 'configs' / 'costume_x' / 'approved.json')
             finally:
                 if old is None: os.environ.pop('CHARACTER_PIPELINE_WORKSPACE', None)
                 else: os.environ['CHARACTER_PIPELINE_WORKSPACE'] = old
 
+    @requires_fixtures
     def test_run_pipeline_workspace_writes_run_and_cache_split(self):
         cfg_path = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
-        with tempfile.TemporaryDirectory(prefix='runws_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='runws_') as td:
             ws = Path(td) / 'workspace'
             def fake_stage_factory(sid):
                 def run(ctx):
@@ -69,13 +71,14 @@ class WorkspaceLayoutTests(unittest.TestCase):
             self.assertEqual(manifest['cache_dir'], str((ws / 'cache' / costume / 'r1').resolve()))
 
     def test_init_shared_project_defaults_to_workspace_projects(self):
-        with tempfile.TemporaryDirectory(prefix='wsinit_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='wsinit_') as td:
             ws = Path(td) / 'workspace'
             rep = init_shared_project(workspace=ws)
             self.assertEqual(rep['status'], 'PASSED')
             self.assertTrue((ws / 'projects/shared_unity_project/Pipeline/shared_project.json').is_file())
 
 
+@requires_fixtures
 class WorkspaceStageValidationTests(unittest.TestCase):
     CFG_PATH = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
     FIXTURE_RUN = FIXTURES / 'runs/m08_abe'
@@ -106,7 +109,7 @@ class WorkspaceStageValidationTests(unittest.TestCase):
                 self._populate_upstream(ctx)
             return SimpleNamespace(run=run)
 
-        with tempfile.TemporaryDirectory(prefix='ws_real_s8_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='ws_real_s8_') as td:
             ws = Path(td) / 'workspace'
             with mock.patch('character_pipeline.runner._stage_module', side_effect=stage_factory), \
                  mock.patch('character_pipeline.runner.compute_fingerprint', return_value=self.FAKE_FP):
@@ -127,7 +130,7 @@ class WorkspaceStageValidationTests(unittest.TestCase):
                              sha256_file(cache_dir / 'stages/04_materials/material_slot_mapping.json'))
 
     def test_validate_only_uses_cache_stage_dirs(self):
-        with tempfile.TemporaryDirectory(prefix='ws_val_only_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='ws_val_only_') as td:
             td = Path(td)
             run_dir = td / 'runs/r1'
             cache_dir = td / 'cache/r1'
@@ -153,7 +156,7 @@ class WorkspaceStageValidationTests(unittest.TestCase):
                     (sd / 'static_validation.json').write_text(json.dumps({'status': 'PASSED'}) + '\n')
             return SimpleNamespace(run=run)
 
-        with tempfile.TemporaryDirectory(prefix='ws_resume_manifest_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='ws_resume_manifest_') as td:
             ws = Path(td) / 'workspace'
             with mock.patch('character_pipeline.runner._stage_module', side_effect=stage_factory), \
                  mock.patch('character_pipeline.runner.compute_fingerprint', return_value=self.FAKE_FP):
@@ -195,9 +198,10 @@ class CandidateWorkProfileTests(unittest.TestCase):
             return SimpleNamespace(run=run)
         return factory
 
+    @requires_fixtures
     def test_stage_context_work_profile_defaults_and_validation(self):
         cfg = load_config(self.CFG_PATH)
-        with tempfile.TemporaryDirectory(prefix='ctx_profile_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='ctx_profile_') as td:
             td = Path(td)
             self.assertEqual(StageContext(cfg, td / 'run', td / 'cache').work_profile, WORK_PROFILE_FULL)
             self.assertEqual(StageContext(cfg, td / 'run', td / 'cache',
@@ -248,7 +252,7 @@ class CandidateWorkProfileTests(unittest.TestCase):
         return cfg, cache_dir, ctx, calls, fake_run_command
 
     def test_candidate_profile_extracts_and_dumps_character_bundles_only(self):
-        with tempfile.TemporaryDirectory(prefix='candidate_stages_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='candidate_stages_') as td:
             td = Path(td)
             cfg, cache_dir, ctx, calls, fake_run = self._profile_stage_fixture(
                 td, WORK_PROFILE_CANDIDATE_ASSETS)
@@ -282,8 +286,51 @@ class CandidateWorkProfileTests(unittest.TestCase):
             self.assertEqual(an['skipped_groups'], ['shaders'])
             self.assertEqual(an['work_profile'], WORK_PROFILE_CANDIDATE_ASSETS)
 
+    def test_discovery_skips_zero_shared_shader_bundles_group(self):
+        with tempfile.TemporaryDirectory(prefix='zero_shaders_') as td:
+            td = Path(td)
+            char_root = td / 'char_src'; char_root.mkdir()
+            (char_root / 'c_bundle.unity3d').write_bytes(b'char bundle payload')
+            shader_root = td / 'shader_src'; shader_root.mkdir()
+            cfg = {
+                'run_name': 'zero_shader_test', '_path': 'zero_shader_test.json',
+                'source': {
+                    'source_root': str(char_root), 'shared_shader_root': str(shader_root),
+                    'expected_bundles': ['c_bundle.unity3d'],
+                    'expected_shared_shader_bundles': 0,
+                    'expected_total_bundles': 1,
+                    'bundle_roles': {'c_bundle.unity3d': 'test_role'},
+                },
+            }
+            cache_dir = td / 'cache'; run_dir = td / 'runs'
+            ctx = StageContext(cfg, run_dir, cache_dir)
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                mode = cmd[3]
+                jpath = Path(cmd[cmd.index('--json') + 1])
+                if mode == 'inspect':
+                    jpath.write_text(json.dumps({'summary': {'all_passed': True}}))
+                else:
+                    outdir = Path(cmd[cmd.index('--output') + 1])
+                    outdir.mkdir(parents=True, exist_ok=True)
+                    (outdir / 'c_bundle.unity3d').write_bytes(b'extracted')
+                    jpath.write_text(json.dumps({'summary': {'all_passed': True}}))
+                return {'exit_code': 0, 'stdout': '', 'stderr': ''}
+
+            with mock.patch.object(discovery_stage, 'run_command', side_effect=fake_run):
+                res = discovery_stage.run(ctx)
+            self.assertEqual(res['status'], 'PASSED')
+            self.assertEqual(res['bundle_counts'], {'character': 1, 'shaders': 0, 'total': 1})
+            self.assertEqual(res['reports']['shaders']['bundle_count'], 0)
+            self.assertIsNone(res['reports']['shaders']['inspect_summary'])
+            self.assertTrue((cache_dir / 'stages/01_discovery/extracted/shaders').is_dir())
+            # Only the character bundle is inspected/extracted.
+            self.assertEqual(len(calls), 2)
+
     def test_full_profile_still_extracts_and_dumps_shared_shaders(self):
-        with tempfile.TemporaryDirectory(prefix='full_stages_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='full_stages_') as td:
             td = Path(td)
             cfg, cache_dir, ctx, calls, fake_run = self._profile_stage_fixture(
                 td, WORK_PROFILE_FULL)
@@ -307,11 +354,12 @@ class CandidateWorkProfileTests(unittest.TestCase):
             self.assertNotIn('skipped_groups', an)
             self.assertNotIn('work_profile', an)
 
+    @requires_fixtures
     def test_candidate_work_runs_stages_01_to_05_and_reuses_cache(self):
         cfg = load_config(self.CFG_PATH)
         ran = []
         profiles = []
-        with tempfile.TemporaryDirectory(prefix='candidate_work_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='candidate_work_') as td:
             work = Path(td) / 'work'
             with mock.patch('character_pipeline.runner._stage_module',
                             side_effect=self._stage_factory(ran, profiles)):
@@ -334,6 +382,7 @@ class CandidateWorkProfileTests(unittest.TestCase):
             self.assertEqual(marker['cache_key'], _work_cache_key(cfg))
             self.assertEqual(set(marker['stages']), set(CANDIDATE_WORK_STAGES))
 
+    @requires_fixtures
     def test_stale_six_stage_or_unprofiled_marker_cannot_hit_candidate_cache(self):
         cfg = load_config(self.CFG_PATH)
         current_key = _work_cache_key(cfg)
@@ -351,7 +400,7 @@ class CandidateWorkProfileTests(unittest.TestCase):
         for marker_data in legacy_markers:
             with self.subTest(marker=marker_data):
                 ran = []
-                with tempfile.TemporaryDirectory(prefix='candidate_legacy_', dir='/tmp/opencode') as td:
+                with tempfile.TemporaryDirectory(prefix='candidate_legacy_') as td:
                     work = Path(td) / 'work'
                     for sid in legacy_stages:
                         sdir = work / 'stages' / sid
@@ -367,6 +416,7 @@ class CandidateWorkProfileTests(unittest.TestCase):
                     self.assertFalse((work / 'stages' / '06_blender').exists())
                     self.assertFalse((work / 'stages' / '04_materials' / 'legacy.txt').exists())
 
+    @requires_fixtures
     def test_candidate_cache_key_covers_schema_profile_and_stage_list(self):
         cfg = load_config(self.CFG_PATH)
         with mock.patch('character_pipeline.shared_project._pipeline_code_digest', return_value='code'):

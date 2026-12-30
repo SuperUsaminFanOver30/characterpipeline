@@ -9,9 +9,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import fingerprint as FP
 from character_pipeline import shared_project as SP
@@ -21,7 +22,7 @@ from character_pipeline.config import load_config
 
 class ToolHashCacheTests(unittest.TestCase):
     def test_metadata_keyed_binary_hash_cache_and_dotnet_version_cache(self):
-        with tempfile.TemporaryDirectory(prefix='p16_cache_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p16_cache_') as td:
             td = Path(td)
             binary = td / 'tool.bin'
             binary.write_bytes(b'v1')
@@ -82,9 +83,10 @@ class FingerprintAndManifestTests(unittest.TestCase):
         dll.write_bytes(b'dll-v1')
         dotnet_root = td / 'dotnet'
         dotnet_root.mkdir(parents=True)
-        dotnet_exe = dotnet_root / 'dotnet'
+        dotnet_exe = dotnet_root / ('dotnet.exe' if os.name == 'nt' else 'dotnet')
         dotnet_exe.write_text('#!/bin/sh\necho 10.0.0\n', encoding='utf-8')
-        dotnet_exe.chmod(0o755)
+        if os.name != 'nt':
+            dotnet_exe.chmod(0o755)
         blender = td / 'blender_primary'
         blender.write_bytes(b'blender-primary')
         blender_secondary = td / 'blender_secondary'
@@ -111,7 +113,7 @@ class FingerprintAndManifestTests(unittest.TestCase):
         return cfg, exe, dll, dotnet_exe, blender, blender_secondary, shader_dir, cs_dir
 
     def test_tool_identities_cover_assetstudio_dll_dotnet_blender_and_omit_secondary(self):
-        with tempfile.TemporaryDirectory(prefix='p16_tools_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p16_tools_') as td:
             td = Path(td)
             cfg, exe, dll, dotnet_exe, blender, blender_secondary, shader_dir, cs_dir = self._minimal_tools(td)
             cache_path = td / 'cache/tool_hash_cache.json'
@@ -146,7 +148,7 @@ class FingerprintAndManifestTests(unittest.TestCase):
             self.assertNotEqual(ids()['cs_templates'], first['cs_templates'])
 
     def test_source_manifest_hashes_imported_and_shared_but_not_ignored_content(self):
-        with tempfile.TemporaryDirectory(prefix='p16_manifest_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p16_manifest_') as td:
             td = Path(td)
             source_root = td / 'src'
             shared_root = td / 'shared'
@@ -178,7 +180,7 @@ class FingerprintAndManifestTests(unittest.TestCase):
             self.assertNotEqual(FP.build_source_manifest(cfg, root=td).digest(), base)
 
     def test_compute_fingerprint_uses_manifest_cached_tools_and_no_secondary(self):
-        with tempfile.TemporaryDirectory(prefix='p16_runner_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p16_runner_') as td:
             td = Path(td)
             cfg, exe, dll, dotnet_exe, blender, blender_secondary, shader_dir, cs_dir = self._minimal_tools(td)
             source_root = td / 'src'
@@ -219,6 +221,7 @@ class FingerprintAndManifestTests(unittest.TestCase):
                     os.environ['CHARACTER_PIPELINE_WORKSPACE'] = old_ws
 
 
+@requires_fixtures
 class StageCacheTests(unittest.TestCase):
     def _cfg_and_dirs(self, td: Path):
         cfg = load_config(FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json')
@@ -229,17 +232,18 @@ class StageCacheTests(unittest.TestCase):
         (as_dir / 'AssetStudio.dll').write_bytes(b'dll-v1')
         dotnet_root = td / 'dotnet'
         dotnet_root.mkdir(parents=True)
-        dotnet_exe = dotnet_root / 'dotnet'
+        dotnet_exe = dotnet_root / ('dotnet.exe' if os.name == 'nt' else 'dotnet')
         dotnet_exe.write_text('#!/bin/sh\necho 10.0.0\n', encoding='utf-8')
-        dotnet_exe.chmod(0o755)
+        if os.name != 'nt':
+            dotnet_exe.chmod(0o755)
         blender = td / 'blender_primary'
         blender.write_bytes(b'blender-primary')
         second_blender = td / 'blender_secondary'
         second_blender.write_bytes(b'blender-secondary')
         shader_dir = td / 'shaders'
-        shutil.copytree(ROOT / 'tools/character_pipeline/templates/shaders', shader_dir)
+        shutil.copytree(TEMPLATES_ROOT / 'shaders', shader_dir)
         cs_dir = td / 'cs'
-        shutil.copytree(ROOT / 'tools/character_pipeline/templates/cs', cs_dir)
+        shutil.copytree(TEMPLATES_ROOT / 'cs', cs_dir)
         cfg['tools'] = dict(cfg['tools'])
         cfg['tools']['assetstudio_executable'] = str(exe)
         cfg['tools']['dotnet_root'] = str(dotnet_root)
@@ -266,7 +270,7 @@ class StageCacheTests(unittest.TestCase):
         return factory
 
     def test_per_stage_keys_artifact_checks_and_partial_invalidation(self):
-        with tempfile.TemporaryDirectory(prefix='p16_stagecache_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p16_stagecache_') as td:
             td = Path(td)
             cfg, as_dir, blender, shader_dir = self._cfg_and_dirs(td)
             old_ws = os.environ.get('CHARACTER_PIPELINE_WORKSPACE')

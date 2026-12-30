@@ -6,9 +6,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
 from character_pipeline import unity_emit as UE
@@ -40,7 +41,7 @@ class CSharpTemplateTokenTests(unittest.TestCase):
         }
 
     def test_profile_tokens_match_golden_standard_and_hq_only_cs_bytes(self):
-        base = ROOT / 'tools/character_pipeline/templates/cs'
+        base = TEMPLATES_ROOT / 'cs'
         cfg = {'names': {'asset_prefix': 'AbeNana', 'builder_class': 'AbeNanaSceneBuilder'}}
         expected = {
             ('CharacterMaterialSlotMap.cs.tmpl', 'standard'): '6356156a4980bc9513bac305395f6c37912eae242a71ba191003a3d21a18abbb',
@@ -68,7 +69,7 @@ class CSharpTemplateTokenTests(unittest.TestCase):
 
     def test_missing_profile_tokens_fail_clearly_for_hq_only(self):
         cfg = {'names': {'asset_prefix': 'X', 'builder_class': 'XSceneBuilder'}}
-        with tempfile.TemporaryDirectory(prefix='p27_tok_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p27_tok_') as td:
             p = Path(td) / 'old.cs.tmpl'
             p.write_text('namespace __NAMESPACE__ {}\n')
             raw = p.read_text().replace('__NAMESPACE__', 'Ns')
@@ -97,8 +98,60 @@ class ExceptionExitCodeTests(unittest.TestCase):
         self.assertEqual(cli_exit_code(ValidationFailedError('validation fail')), 1)
         self.assertEqual(cli_exit_code(RuntimeError('unexpected')), 1)
 
+    def test_global_defaults_and_json_errors_work_before_or_after_subcommand(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory(prefix='p27_opts_') as td:
+            td = Path(td)
+            override = td / 'defaults.json'
+            override.write_text(json.dumps({'unity': {'target_version': '2099.1.1'}}), encoding='utf-8')
+            for argv in (['--json-errors', 'discover', str(td / 'missing')],
+                         ['discover', '--json-errors', str(td / 'missing')]):
+                out = io.StringIO(); err = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = cli.main(argv)
+                self.assertEqual(rc, 2)
+                payload = json.loads(out.getvalue())
+                self.assertEqual(payload['status'], 'FAILED')
+                self.assertEqual(payload['command'], 'discover')
+                self.assertEqual(payload['exit_code'], 2)
+                self.assertEqual(err.getvalue(), '')
+            for argv in (['--defaults', str(override), 'plan', '--config', str(td / 'missing.json')],
+                         ['plan', '--defaults', str(override), '--config', str(td / 'missing.json')]):
+                out = io.StringIO(); err = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = cli.main(argv)
+                self.assertEqual(rc, 2)
+                self.assertIn('config not found', err.getvalue())
+            parser = cli.build_parser()
+            for argv in (['--workspace', str(td / 'ws'), 'init-config', '--source', 'x'],
+                         ['init-config', '--source', 'x', '--workspace', str(td / 'ws')],
+                         ['plan', '--workspace', str(td / 'ws'), '--config', 'x'],
+                         ['discover', 'x', '--workspace', str(td / 'ws')]):
+                args = parser.parse_args(argv)
+                self.assertEqual(args.workspace, str(td / 'ws'), argv)
+
+    def test_forbidden_token_option_is_available_on_config_generating_commands(self):
+        parser = cli.build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        for command in ('init-config', 'add', 'add-batch'):
+            sp = choices[command]
+            opt_strings = {opt for action in sp._actions for opt in action.option_strings}
+            self.assertIn('--forbidden-token', opt_strings, command)
+
+    def test_cli_help_documents_exit_codes_and_init_config_help_defaults_precedence(self):
+        parser = cli.build_parser()
+        help_text = parser.format_help()
+        self.assertIn('Exit codes:', help_text)
+        self.assertIn('--json-errors', help_text)
+        sp = parser._subparsers._group_actions[0].choices['init-config']
+        args = sp.parse_args(['--source', 'x'])
+        choices_help = sp.format_help()
+        self.assertIn('source.shared_shader_root', choices_help)
+        self.assertIn('CHARACTER_PIPELINE_WORKSPACE', parser._subparsers._group_actions[0].choices['run'].format_help())
+        self.assertTrue(args.source == 'x')
+
     def test_cli_exit_codes_for_config_pipeline_shared_and_add_errors(self):
-        with tempfile.TemporaryDirectory(prefix='p27_cli_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p27_cli_') as td:
             td = Path(td)
             bad_cfg = td / 'bad.json'
             bad_cfg.write_text('{')
@@ -117,15 +170,29 @@ class ExceptionExitCodeTests(unittest.TestCase):
             empty.mkdir()
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(cli.main(['shared-validate', '--project', str(empty)]), 1)
-            # M15Error keeps structured blocker JSON but exits 1.
+            # M15Error keeps structured blocker JSON with --json-errors and exits 1.
             out = io.StringIO()
+            err = io.StringIO()
             with mock.patch('character_pipeline.m15_add.add_costume',
                             side_effect=M15Error('blocked', blockers=[{'code': 'TEST_BLOCKER'}])):
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                    self.assertEqual(cli.main(['add', 'source', '--dry-run']), 1)
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(cli.main(['--json-errors', 'add', 'source', '--dry-run']), 1)
             payload = json.loads(out.getvalue())
             self.assertEqual(payload['status'], 'FAILED')
+            self.assertEqual(payload['command'], 'add')
+            self.assertEqual(payload['code'], 'M15Error')
+            self.assertEqual(payload['exit_code'], 1)
             self.assertEqual(payload['blockers'], [{'code': 'TEST_BLOCKER'}])
+            self.assertEqual(err.getvalue(), '')
+            # Default error output is plain stderr only (no duplicate JSON on stdout).
+            out = io.StringIO(); err = io.StringIO()
+            with mock.patch('character_pipeline.m15_add.add_costume',
+                            side_effect=M15Error('blocked', blockers=[{'code': 'TEST_BLOCKER'}])):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(cli.main(['add', 'source', '--dry-run']), 1)
+            self.assertEqual(out.getvalue(), '')
+            self.assertIn('add failed: blocked', err.getvalue())
+            self.assertEqual(err.getvalue().count('add failed:'), 1)
             # Invalid library usage raises typed usage error; source analysis failure exits 1.
             with self.assertRaises(CliUsageError):
                 run_pipeline(FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json',

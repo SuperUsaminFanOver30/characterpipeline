@@ -11,9 +11,10 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, expected_default_assetstudio)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
 from character_pipeline import config
@@ -57,34 +58,37 @@ class PackagedResourcesTests(unittest.TestCase):
         self.assertTrue(Path(defaults['tools']['cs_template_dir']).is_relative_to(templates))
         self.assertTrue(Path(defaults['tools']['unity_project_template']).is_relative_to(templates))
         self.assertEqual(defaults['tools']['assetstudio_executable'],
-                         str((ROOT / 'tools/AssetStudioModCli/AssetStudioModCLI').resolve()))
+                         expected_default_assetstudio())
 
 
 class DefaultsOverrideTests(unittest.TestCase):
     def _env(self, **updates):
         env = {k: v for k, v in os.environ.items()
-               if k not in (config.DEFAULTS_ENV, 'XDG_CONFIG_HOME')}
+               if k not in (config.DEFAULTS_ENV, 'XDG_CONFIG_HOME', 'APPDATA')}
         env.update(updates)
         return env
 
     def test_explicit_partial_override_merges_and_resolves_relative_executables(self):
-        with tempfile.TemporaryDirectory(prefix='p29_over_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p29_over_') as td:
             td = Path(td)
             override = td / 'defaults.json'
             override.write_text(json.dumps({
                 'tools': {'assetstudio_executable': 'bin/AssetStudioModCLI'},
                 'blender': {'primary_executable': 'bin/blender'},
             }))
+            base_defaults = config.load_defaults()
             defaults = config.load_defaults(override)
             self.assertEqual(defaults['tools']['assetstudio_executable'], str((td / 'bin/AssetStudioModCLI').resolve()))
             self.assertEqual(defaults['blender']['primary_executable'], str((td / 'bin/blender').resolve()))
             # Unspecified values remain packaged defaults.
             self.assertEqual(defaults['unity']['target_version'], '2022.3.22f1')
-            self.assertEqual(defaults['blender']['secondary_executable'], '/opt/blender/4.5.17/blender')
+            self.assertEqual(defaults['blender']['secondary_executable'],
+                             base_defaults['blender']['secondary_executable'])
             self.assertTrue(Path(defaults['tools']['shader_template_dir']).is_dir())
 
+    @requires_fixtures
     def test_env_xdg_cli_precedence_and_invalid_override_errors(self):
-        with tempfile.TemporaryDirectory(prefix='p29_prec_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p29_prec_') as td:
             td = Path(td)
             env_override = td / 'env_defaults.json'
             env_override.write_text(json.dumps({'tools': {'assetstudio_executable': str(td / 'env-as')}}))
@@ -150,14 +154,15 @@ class DefaultsOverrideTests(unittest.TestCase):
 
 
 class WheelPackagingTests(unittest.TestCase):
+    @requires_fixtures
     def test_wheel_contains_resources_and_installed_cli_loads_defaults_and_overrides(self):
-        with tempfile.TemporaryDirectory(prefix='p29_wheel_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p29_wheel_') as td:
             td = Path(td)
             project = td / 'project'
             project.mkdir()
-            shutil.copy2(ROOT / 'tools/character_pipeline/pyproject.toml', project / 'pyproject.toml')
+            shutil.copy2(PIPELINE_DIR / 'pyproject.toml', project / 'pyproject.toml')
             shutil.copytree(
-                ROOT / 'tools/character_pipeline/src', project / 'src',
+                PIPELINE_DIR / 'src', project / 'src',
                 ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))
             dist = td / 'dist'
             env = dict(os.environ, PIP_NO_INDEX='1', PYTHONDONTWRITEBYTECODE='1')
@@ -268,7 +273,7 @@ class CorruptManifestStrictnessTests(unittest.TestCase):
         return proj
 
     def test_corrupt_and_invalid_costume_manifests_and_migrations_raise_integrity_errors(self):
-        with tempfile.TemporaryDirectory(prefix='p29_corrupt_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p29_corrupt_') as td:
             td = Path(td)
             proj = self._project(td)
             bad = proj / 'Pipeline/costumes/broken.json'
@@ -311,7 +316,7 @@ class CorruptManifestStrictnessTests(unittest.TestCase):
             self.assertIn('Pipeline/shared_project.json', str(shared_ctx.exception))
 
     def test_analysis_and_verifier_json_parse_errors_report_bundle_and_file_path(self):
-        with tempfile.TemporaryDirectory(prefix='p29_parse_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p29_parse_') as td:
             td = Path(td)
             cfg = {
                 'tools': {'assetstudio_executable': 'AssetStudio', 'dotnet_root': '/usr/lib/dotnet'},

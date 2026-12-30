@@ -8,9 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.shared_project import (
     SharedProjectError, _preflight_collisions, init_shared_project,
     shared_remove, shared_sync, shared_upgrade, shared_validate,
@@ -308,7 +309,7 @@ class M14SharedProjectTests(unittest.TestCase):
             # Old/broken template fixtures derived from current templates.
             old_t = td / 'templates_old'
             broken_t = td / 'templates_broken'
-            shutil.copytree(ROOT / 'tools/character_pipeline/templates', old_t)
+            shutil.copytree(TEMPLATES_ROOT, old_t)
             ctrl_old = old_t / 'shared/runtime/CharacterPrototypeController.cs'
             ctrl_old.write_text(ctrl_old.read_text() + '\n// M14_OLD_TEST_MARKER\n')
             shutil.copytree(old_t, broken_t)

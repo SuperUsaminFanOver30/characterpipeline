@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import m15_add as M15
 from character_pipeline import m15_assets as E
@@ -23,6 +24,7 @@ def _snapshot(root: Path):
             for p in sorted(root.rglob('*')) if p.is_file()}
 
 
+@requires_fixtures
 class StagedExportPreflightTests(unittest.TestCase):
     CID = 'tada_riina_dear_my_music'
 
@@ -33,7 +35,7 @@ class StagedExportPreflightTests(unittest.TestCase):
         work = FIXTURES / 'work' / self.CID
         mem = E.build_export_candidate(cfg, work, self.CID, variants, shared_files,
                                        runtime_clips=True, staging_dir=None)
-        with tempfile.TemporaryDirectory(prefix='p210_expstage_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p210_expstage_') as td:
             stage = Path(td) / 'stage'
             staged = E.build_export_candidate(cfg, work, self.CID, variants, shared_files,
                                               runtime_clips=True, staging_dir=stage)
@@ -64,7 +66,7 @@ class StagedExportPreflightTests(unittest.TestCase):
         )
 
     def test_actual_candidate_preflight_blocks_path_and_guid_collisions_before_delete(self):
-        with tempfile.TemporaryDirectory(prefix='p210_preflight_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p210_preflight_') as td:
             td = Path(td)
             ws = td / 'ws'
             for kind in ('path', 'guid'):
@@ -110,9 +112,10 @@ class StagedExportPreflightTests(unittest.TestCase):
 
 
 class SharedIdAndLegacyMigrationTests(unittest.TestCase):
+    @requires_fixtures
     def test_shared_id_is_derived_and_schema_rejects_dead_override_keys(self):
         raw = json.loads((FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json').read_text())
-        with tempfile.TemporaryDirectory(prefix='p210_sid_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p210_sid_') as td:
             td = Path(td)
             for section in ('names', 'unity'):
                 bad = json.loads(json.dumps(raw))
@@ -126,7 +129,7 @@ class SharedIdAndLegacyMigrationTests(unittest.TestCase):
         self.assertEqual(SP.shared_costume_id(cfg), 'test_character_test_costume')
 
     def test_legacy_lookup_uses_archive_roots_and_reports_unavailable_explicitly(self):
-        with tempfile.TemporaryDirectory(prefix='p210_legacy_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p210_legacy_') as td:
             td = Path(td)
             archive = td / 'history'
             legacy = archive / 'M10_AUTOMATION/runs/run_found/unity_project/Assets'
@@ -160,15 +163,16 @@ class SharedIdAndLegacyMigrationTests(unittest.TestCase):
 
 
 class WorkspaceValidatorScriptTests(unittest.TestCase):
+    @requires_fixtures
     def test_validate_workspace_script_and_readme_smoke(self):
-        script = ROOT / 'tools/character_pipeline/scripts/validate_workspace.py'
+        script = PIPELINE_DIR / 'scripts/validate_workspace.py'
         self.assertTrue(script.is_file())
-        self.assertTrue((ROOT / 'tools/character_pipeline/scripts/archive/m8_validate_delivery.py').is_file())
-        self.assertTrue((ROOT / 'tools/character_pipeline/scripts/archive/migrate_to_workspace.py').is_file())
-        readme = (ROOT / 'tools/character_pipeline/README.md').read_text()
+        self.assertTrue((PIPELINE_DIR / 'scripts/archive/m8_validate_delivery.py').is_file())
+        self.assertTrue((PIPELINE_DIR / 'scripts/archive/migrate_to_workspace.py').is_file())
+        readme = (PIPELINE_DIR / 'README.md').read_text()
         self.assertIn('scripts/validate_workspace.py', readme)
         self.assertNotIn('python3 tools/character_pipeline/scripts/m8_validate_delivery.py', readme)
-        with tempfile.TemporaryDirectory(prefix='p210_wsval_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p210_wsval_') as td:
             ws = Path(td) / 'workspace'
             (ws / 'configs').mkdir(parents=True)
             shutil.copy2(FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json',

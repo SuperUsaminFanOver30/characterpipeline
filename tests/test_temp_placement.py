@@ -6,9 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, make_fake_tool_paths)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline.runner import StageContext
 from character_pipeline import config_generator as CG
@@ -19,7 +20,7 @@ from character_pipeline.stages import discovery
 
 class TempPlacementTests(unittest.TestCase):
     def test_stage01_selection_uses_stage_fs_and_hardlinks(self):
-        with tempfile.TemporaryDirectory(prefix='p1_sel01_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p1_sel01_') as td:
             td = Path(td)
             char_root = td / 'char_src'; char_root.mkdir()
             (char_root / 'b1.unity3d').write_bytes(b'char bundle payload')
@@ -68,7 +69,7 @@ class TempPlacementTests(unittest.TestCase):
             self.assertEqual(list(sd.glob('stage01_select_*')), [], 'selection temp dirs must be cleaned')
 
     def test_init_prepare_extraction_selection_uses_work_dir(self):
-        with tempfile.TemporaryDirectory(prefix='p1_sel_init_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p1_sel_init_') as td:
             td = Path(td)
             source_abs = td / 'src'; source_abs.mkdir()
             (source_abs / 'keep.unity3d').write_bytes(b'bundle bytes')
@@ -93,7 +94,7 @@ class TempPlacementTests(unittest.TestCase):
                 (outdir / 'keep.unity3d').write_bytes(b'extracted')
                 return {'exit_code': 0, 'stdout': '', 'stderr': ''}
 
-            tools = {'assetstudio_executable': sys.executable, 'dotnet_root': '/usr/lib/dotnet'}
+            tools = make_fake_tool_paths(td / 'fake_tools')
             with mock.patch.object(CG, 'run_command', side_effect=fake_run_command):
                 CG._prepare_extraction_and_dumps(source_abs, work_dir, shared, tools)
 
@@ -101,10 +102,11 @@ class TempPlacementTests(unittest.TestCase):
             self.assertTrue(seen.get('is_hardlink'))
             self.assertEqual(list(work_dir.glob('character_pipeline_select_*')), [])
 
+    @requires_fixtures
     def test_init_config_transient_work_dir_uses_output_fs_and_cleans_up(self):
         hq_cfg = json.loads((FIXTURES / 'configs/riina_hq_only.json').read_text())
         bundle_names = sorted(hq_cfg['source']['bundle_roles'].keys())
-        with tempfile.TemporaryDirectory(prefix='p1_init_tmp_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p1_init_tmp_') as td:
             td = Path(td)
             source_abs = td / 'Character' / 'Costume'
             source_abs.mkdir(parents=True)
@@ -132,7 +134,7 @@ class TempPlacementTests(unittest.TestCase):
             self.assertFalse(output_path.exists())
 
     def test_add_init_temp_work_dir_uses_cache_or_explicit_work_dir_and_cleans_up(self):
-        with tempfile.TemporaryDirectory(prefix='p1_add_tmp_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p1_add_tmp_') as td:
             td = Path(td)
             source = td / 'src'; source.mkdir()
             profile_info = {'source': source.resolve(), 'profile': 'standard', 'ignored_files': []}
@@ -172,13 +174,14 @@ class TempPlacementTests(unittest.TestCase):
             target=target, cfg={'source': {}}, shared_id='c_test', variants=variants, profile='standard',
             source_path=td, config_path=td / 'cfg.json', reused=True, decisions={}, approvals=[],
             warnings=[], pipeline_info={'pipeline': 'built-in'}, preflight={},
-            overwrite=True, approve_shader_upgrade=False, work_dir=td / 'work', run_id='r1',
+            overwrite=True, approve_shader_upgrade=False, work_dir=td / 'work',
+            workspace=td / 'ws', run_id='r1',
         )
 
     def test_export_backup_same_fs_as_target_and_cleaned_on_success_and_rollback(self):
         for succeed in (True, False):
             with self.subTest(succeed=succeed):
-                with tempfile.TemporaryDirectory(prefix='p1_backup_', dir='/tmp/opencode') as td:
+                with tempfile.TemporaryDirectory(prefix='p1_backup_') as td:
                     td = Path(td)
                     target = td / 'export_proj'; target.mkdir()
                     shared_id = 'c_test'

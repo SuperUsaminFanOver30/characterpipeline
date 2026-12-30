@@ -9,6 +9,7 @@ from pathlib import Path
 from . import asset_classifier as AC
 from .cg_common import InitConfigError
 from .config import configured_variants
+from .util import read_json
 from .derive_geometry import _mesh_index_stats
 from .source_profiles import _ignored_bundle_role, _role_variant
 from . import source_anim as A
@@ -125,7 +126,7 @@ def verify_draft_independent(draft: dict, *, source_abs: Path, extracted_root: P
         bundle_raw = {}
         for pid, p in files_by_stem.get(stem, []):
             try:
-                d = json.loads(p.read_text(encoding='utf-8'))
+                d = read_json(p)
             except Exception as exc:
                 raise InitConfigError(
                     f'failed to parse source JSON for bundle {stem}.unity3d at {p}: {exc}') from exc
@@ -224,7 +225,7 @@ def verify_draft_independent(draft: dict, *, source_abs: Path, extracted_root: P
             payload_types = []
             for cf in c_files:
                 try:
-                    d = json.loads(cf.read_text(encoding='utf-8'))
+                    d = read_json(cf)
                 except Exception as exc:
                     raise InitConfigError(
                         f'failed to parse source JSON for ignored texture bundle {stem}.unity3d at {cf}: {exc}') from exc
@@ -267,7 +268,7 @@ def verify_draft_independent(draft: dict, *, source_abs: Path, extracted_root: P
             counts = Counter()
             for cf in c_files:
                 try:
-                    d = json.loads(cf.read_text(encoding='utf-8'))
+                    d = read_json(cf)
                 except Exception as exc:
                     raise InitConfigError(
                         f'failed to parse source JSON for ignored body variant bundle {stem}.unity3d at {cf}: {exc}') from exc

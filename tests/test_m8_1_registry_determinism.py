@@ -1,18 +1,19 @@
 import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/templates/blender'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
+sys.path.insert(0, str(TEMPLATES_ROOT / 'blender'))
 from character_pipeline.config import load_config, validate_config
 from character_pipeline import shader_registry
 from character_pipeline.runner import pipeline_code_hashes
 import report_utils
 
-TEMPLATES = ROOT / 'tools/character_pipeline/templates/shaders'
+TEMPLATES = TEMPLATES_ROOT / 'shaders'
 KIRARI_CFG = FIXTURES / 'configs/legacy/moroboshi_kirari_happy_happy_wonderland.json'
 ABE_CFG = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
-COMBINE = ROOT / 'tools/character_pipeline/templates/blender/combine_character.py'
+COMBINE = TEMPLATES_ROOT / 'blender/combine_character.py'
 
 class RegistryTests(unittest.TestCase):
     def test_v1_and_v2_registry_selection(self):
@@ -40,6 +41,7 @@ class RegistryTests(unittest.TestCase):
     def test_unknown_shader_fails_clearly(self):
         with self.assertRaisesRegex(shader_registry.ShaderRegistryError, r"unknown shader template.*Cygames/NotARealShader"):
             shader_registry.require_shader_names(TEMPLATES, 'character_neutral_v2', ['Cygames/NotARealShader'], context='test')
+    @requires_fixtures
     def test_config_with_wrong_set_fails_clearly(self):
         cfg = json.loads(KIRARI_CFG.read_text())
         cfg['names']['shader_template_set'] = 'character_neutral_v1'
@@ -48,6 +50,7 @@ class RegistryTests(unittest.TestCase):
             p = Path(td) / 'bad_set.json'; p.write_text(json.dumps(cfg))
             with self.assertRaisesRegex(ValueError, r"unknown shader template.*CharaTexLuminous"):
                 load_config(p)
+    @requires_fixtures
     def test_existing_configs_still_validate(self):
         self.assertEqual(load_config(ABE_CFG)['materials']['shader_template_set'], 'character_neutral_v1')
         self.assertEqual(load_config(KIRARI_CFG)['materials']['shader_template_set'], 'character_neutral_v2')
@@ -57,7 +60,7 @@ class DeterminismFixTests(unittest.TestCase):
         outputs = []
         script = ("import sys,json; sys.path.insert(0, %r); from report_utils import canonical_export_settings; "
                   "print(json.dumps(canonical_export_settings({'object_types': {'MESH','ARMATURE'}, 'use_selection': True, "
-                  "'axis_forward': '-Z', 'global_scale': 1.0}), sort_keys=True))") % str(ROOT / 'tools/character_pipeline/templates/blender')
+                  "'axis_forward': '-Z', 'global_scale': 1.0}), sort_keys=True))") % str(TEMPLATES_ROOT / 'blender')
         for seed in ('1', '2', '12345'):
             env = dict(os.environ); env['PYTHONHASHSEED'] = seed
             out = subprocess.check_output([sys.executable, '-c', script], env=env, text=True).strip()

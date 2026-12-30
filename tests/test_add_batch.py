@@ -7,8 +7,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
 from character_pipeline.m15_add import M15Error
@@ -23,7 +24,7 @@ class AddBatchCliTests(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_add_batch_continues_after_m15_and_unexpected_failures_and_writes_summary(self):
-        with tempfile.TemporaryDirectory(prefix='add_batch_fail_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='add_batch_fail_') as td:
             td = Path(td)
             ws = td / 'workspace'
             target = td / 'shared_project'
@@ -103,7 +104,7 @@ class AddBatchCliTests(unittest.TestCase):
             self.assertEqual(summary['runs'][3]['costume_id'], 'costume_4')
 
     def test_add_batch_dry_run_plans_all_sources_without_writing_summary_or_workspace(self):
-        with tempfile.TemporaryDirectory(prefix='add_batch_dry_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='add_batch_dry_') as td:
             td = Path(td)
             ws = td / 'workspace'
             target = td / 'export_project'
@@ -149,7 +150,7 @@ class AddBatchCliTests(unittest.TestCase):
             self.assertFalse((ws / 'runs' / 'add_batch_summary.json').exists())
 
     def test_add_batch_blocked_dry_run_returns_nonzero_with_blockers_and_no_writes(self):
-        with tempfile.TemporaryDirectory(prefix='add_batch_block_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='add_batch_block_') as td:
             td = Path(td)
             ws = td / 'workspace'
             target = td / 'export_project'
@@ -174,7 +175,7 @@ class AddBatchCliTests(unittest.TestCase):
             self.assertFalse(ws.exists())
 
     def test_add_batch_validates_sources_and_target_flags(self):
-        with tempfile.TemporaryDirectory(prefix='add_batch_args_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='add_batch_args_') as td:
             td = Path(td)
             ws = td / 'workspace'
             rc, out, err = self._run_cli(['add-batch', '--workspace', str(ws)])

@@ -1,7 +1,7 @@
 """Cross-process advisory project locks and target-state fingerprints."""
 from __future__ import annotations
 
-import fcntl
+import errno
 import hashlib
 import json
 import os
@@ -10,6 +10,15 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+if os.name == 'nt':
+    import msvcrt
+    _LOCK_BACKEND = 'msvcrt'
+elif os.name == 'posix':
+    import fcntl
+    _LOCK_BACKEND = 'flock'
+else:
+    _LOCK_BACKEND = None
 
 from .util import ROOT, sha256_file, json_hash, workspace_root
 from .errors import ToolExecutionError
@@ -45,6 +54,43 @@ def _read_holder(lock_path: Path):
         return None
 
 
+def _is_lock_busy(exc: OSError) -> bool:
+    if isinstance(exc, BlockingIOError):
+        return True
+    if getattr(exc, 'winerror', None) in (33, 36):
+        return True
+    code = getattr(exc, 'errno', None)
+    busy_codes = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}
+    if hasattr(errno, 'EDEADLK'):
+        busy_codes.add(errno.EDEADLK)
+    return code in busy_codes
+
+
+LOCK_BYTE_OFFSET = 4096
+
+
+def _try_acquire_lock(fd: int) -> None:
+    if _LOCK_BACKEND == 'flock':
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    elif _LOCK_BACKEND == 'msvcrt':
+        # Lock a reserved byte far beyond the JSON metadata so Windows byte-range
+        # locking cannot hide the metadata from readers while the lock is held.
+        os.lseek(fd, LOCK_BYTE_OFFSET, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        raise ProjectLockError(
+            'project locking is unsupported on this platform '
+            f'(os.name={os.name!r}; need POSIX fcntl.flock or Windows msvcrt.locking)')
+
+
+def _release_lock(fd: int) -> None:
+    if _LOCK_BACKEND == 'flock':
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    elif _LOCK_BACKEND == 'msvcrt':
+        os.lseek(fd, LOCK_BYTE_OFFSET, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
 @contextmanager
 def project_lock(target, operation, *, workspace=None, timeout: float = 0.0):
     """Hold an exclusive advisory flock for target for the duration of the block.
@@ -53,6 +99,8 @@ def project_lock(target, operation, *, workspace=None, timeout: float = 0.0):
     another process recreate a new inode while old holders still reference the old one.
     """
     resolved = Path(target).resolve()
+    if _LOCK_BACKEND is None:
+        _try_acquire_lock(-1)
     lock_path = lock_path_for(resolved, workspace=workspace)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o644)
@@ -61,10 +109,14 @@ def project_lock(target, operation, *, workspace=None, timeout: float = 0.0):
     try:
         while True:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _try_acquire_lock(fd)
                 acquired = True
                 break
-            except BlockingIOError:
+            except ProjectLockError:
+                raise
+            except OSError as exc:
+                if not _is_lock_busy(exc):
+                    raise
                 if time.monotonic() >= deadline:
                     holder = _read_holder(lock_path)
                     detail = ''
@@ -85,15 +137,19 @@ def project_lock(target, operation, *, workspace=None, timeout: float = 0.0):
             'target': str(resolved),
             'acquired_at': datetime.now(timezone.utc).isoformat(),
         }
-        os.ftruncate(fd, 0)
+        payload = json.dumps(metadata, sort_keys=True).encode('utf-8') + b'\n'
         os.lseek(fd, 0, os.SEEK_SET)
-        os.write(fd, json.dumps(metadata, sort_keys=True).encode('utf-8') + b'\n')
+        view = memoryview(payload)
+        written = 0
+        while written < len(payload):
+            written += os.write(fd, view[written:])
+        os.ftruncate(fd, len(payload))
         os.fsync(fd)
         yield metadata
     finally:
         if acquired:
             try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
+                _release_lock(fd)
             except OSError:
                 pass
         os.close(fd)

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -8,9 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import config_generator as CG
 from character_pipeline import source_anim as A
@@ -32,7 +34,7 @@ class SourceContextTests(unittest.TestCase):
         self.assertFalse(hasattr(G, 'UNWRAP_ROOT'))
 
     def test_bundle_index_caches_loads_and_releases_bundles(self):
-        with tempfile.TemporaryDirectory(prefix='p14_index_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p14_index_') as td:
             dump_root = Path(td) / 'dumps'
             _write_gameobject_dump(dump_root, 'bundle_a', 'RootA')
             _write_gameobject_dump(dump_root, 'bundle_b', 'RootB')
@@ -55,7 +57,7 @@ class SourceContextTests(unittest.TestCase):
             self.assertEqual(len(scoped), 0)
 
     def test_contexts_are_isolated_across_threads_for_same_stem(self):
-        with tempfile.TemporaryDirectory(prefix='p14_ctx_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p14_ctx_') as td:
             td = Path(td)
             root_a = td / 'dumps_a'
             root_b = td / 'dumps_b'
@@ -152,11 +154,16 @@ class SourceContextTests(unittest.TestCase):
         if not work_dumps.is_dir():
             self.skipTest('Aiko work fixture dumps not present')
         cfg = load_config(FIXTURES / 'configs/legacy/takamori_aiko_reception_of_smiles.json')
-        with tempfile.TemporaryDirectory(prefix='p14_stage05_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p14_stage05_') as td:
             td = Path(td)
             work = td / 'work'
             (work / 'stages/02_analysis/dumps').mkdir(parents=True)
-            (work / 'stages/02_analysis/dumps/character').symlink_to(work_dumps, target_is_directory=True)
+            link = work / 'stages/02_analysis/dumps/character'
+            try:
+                link.symlink_to(work_dumps, target_is_directory=True)
+            except OSError:
+                # Windows without symlink privilege: fall back to copying the fixture dumps.
+                shutil.copytree(work_dumps, link)
             (work / 'stages/05_animation').mkdir(parents=True)
             ctx = StageContext(cfg, work, work)
             calls.clear()

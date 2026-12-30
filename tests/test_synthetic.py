@@ -1,8 +1,9 @@
 import json, tempfile, unittest
 from pathlib import Path
 import sys
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.util import stable_guid, sha256_file
 from character_pipeline.stages import validation as V
 
@@ -11,8 +12,15 @@ class SyntheticTests(unittest.TestCase):
         self.assertEqual(stable_guid('seed', 'Assets/X.mat'), stable_guid('seed', 'Assets/X.mat'))
         self.assertNotEqual(stable_guid('seed', 'Assets/X.mat'), stable_guid('seed', 'Assets/Y.mat'))
     def test_png_and_file_hash(self):
-        p = Path(tempfile.mkstemp()[1]); p.write_bytes(b'abc123')
-        self.assertEqual(len(sha256_file(p)), 64); p.unlink()
+        import os
+        fd, name = tempfile.mkstemp()
+        os.close(fd)
+        p = Path(name)
+        try:
+            p.write_bytes(b'abc123')
+            self.assertEqual(len(sha256_file(p)), 64)
+        finally:
+            p.unlink(missing_ok=True)
     def test_fbx_external_objects_parser(self):
         meta = '''  externalObjects:
   - first:

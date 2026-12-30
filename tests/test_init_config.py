@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, expected_default_assetstudio)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.config_generator import (
     InitConfigError, _parse_head_identity, _expected_bundle_names, _bundle_role,
     _validate_roles_against_content, _material_texture_bindings, _select_template_set,
@@ -18,6 +19,7 @@ from character_pipeline.config_generator import (
     derive_forbidden_tokens_for_target,
 )
 from character_pipeline import config as config_mod
+from character_pipeline.config import find_unresolved_human_review
 from character_pipeline.cli import main as cli_main
 
 
@@ -82,16 +84,17 @@ class InitConfigAmbiguityTests(unittest.TestCase):
     def test_unknown_shader_template_fails(self):
         prov = _Provenance()
         with self.assertRaisesRegex(InitConfigError, 'no set covering source shader names'):
-            _select_template_set(['Cygames/Not/ARealShader'], ROOT / 'tools/character_pipeline/templates/shaders', prov)
+            _select_template_set(['Cygames/Not/ARealShader'], TEMPLATES_ROOT / 'shaders', prov)
 
     def test_registry_set_selection_v1_vs_v2(self):
         prov = _Provenance()
         base = ['Cygames/3DLive/Chara/CharaDefault', 'Cygames/3DLive/Chara/CharaDefaultNoOutLine', 'Unlit/Texture']
-        self.assertEqual(_select_template_set(base, ROOT / 'tools/character_pipeline/templates/shaders', prov)[0], 'character_neutral_v1')
+        self.assertEqual(_select_template_set(base, TEMPLATES_ROOT / 'shaders', prov)[0], 'character_neutral_v1')
         self.assertEqual(_select_template_set(base + ['Cygames/3DLive/Chara/CharaTexLuminous'],
-                                              ROOT / 'tools/character_pipeline/templates/shaders', prov)[0], 'character_neutral_v2')
+                                              TEMPLATES_ROOT / 'shaders', prov)[0], 'character_neutral_v2')
 
 
+@requires_fixtures
 class InitConfigOverwriteTests(unittest.TestCase):
     def test_refuses_existing_output_config_before_work(self):
         with tempfile.TemporaryDirectory() as td:
@@ -113,6 +116,7 @@ class InitConfigOverwriteTests(unittest.TestCase):
             self.assertEqual(rep.read_text(), 'old')
 
 
+@requires_fixtures
 class InitConfigDerivationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -241,7 +245,7 @@ class InitConfigDerivationTests(unittest.TestCase):
 
     def test_streaming_verifier_detects_raw_index_tos_and_json_tampering(self):
         import base64
-        with tempfile.TemporaryDirectory(prefix='p15_verify_mut_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p15_verify_mut_') as td:
             dumps_copy = Path(td) / 'dumps'
             shutil.copytree(self.dumps, dumps_copy)
 
@@ -316,9 +320,66 @@ class InitConfigDerivationTests(unittest.TestCase):
             cfg_path.write_text(json.dumps(self.draft))
             loaded = config_mod.load_config(cfg_path)
             self.assertEqual({k: v for k, v in loaded.items() if not k.startswith('_')}, self.report['effective_config'])
-            self.assertEqual(loaded['tools']['assetstudio_executable'], str((ROOT / 'tools/AssetStudioModCli/AssetStudioModCLI').resolve()))
+            self.assertEqual(loaded['tools']['assetstudio_executable'], expected_default_assetstudio())
             self.assertEqual(loaded['unity']['target_version'], '2022.3.22f1')
             self.assertEqual(loaded['blender']['preview_resolution'], 512)
+
+    def test_shared_shader_bundles_are_optional_zero_count(self):
+        with tempfile.TemporaryDirectory(prefix='p_init_noshader_') as td:
+            empty_shared = Path(td) / 'no_shaders'
+            empty_shared.mkdir()
+            draft, report = derive_draft_from_dumps(
+                source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+                shared_shader_dir=empty_shared, shared_shader_count=0,
+                bundle_hashes=self.hashes)
+            self.assertEqual(draft['source']['expected_shared_shader_bundles'], 0)
+            self.assertEqual(report['effective_config']['source']['expected_shared_shader_bundles'], 0)
+            self.assertEqual(report['effective_config']['source']['expected_total_bundles'],
+                             len(draft['source']['bundle_roles']))
+            config_mod.validate_config(report['effective_config'])
+            ver = verify_draft_independent(
+                report['effective_config'], source_abs=self.source,
+                extracted_root=self.extracted, dumps_root=self.dumps,
+                shared_shader_dir=empty_shared)
+            self.assertEqual(ver['status'], 'PASSED')
+
+    def test_packaged_shared_shader_root_uses_stable_templates_marker(self):
+        packaged = config_mod.resource_path('templates', 'shaders')
+        draft, report = derive_draft_from_dumps(
+            source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+            shared_shader_dir=packaged, shared_shader_count=0,
+            bundle_hashes=self.hashes)
+        self.assertEqual(draft['source']['shared_shader_root'], 'templates/shaders')
+        self.assertEqual(report['effective_config']['source']['shared_shader_root'], 'templates/shaders')
+        self.assertEqual(report['source']['shared_shader_root'], 'templates/shaders')
+
+    def test_empty_forbidden_tokens_override_is_explicit_and_valid(self):
+        draft, report = derive_draft_from_dumps(
+            source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+            shared_shader_dir=self.shared, shared_shader_count=0,
+            bundle_hashes=self.hashes, forbidden_tokens=[])
+        self.assertEqual(draft['validation']['forbidden_tokens'], [])
+        self.assertEqual(report['effective_config']['validation']['forbidden_tokens'], [])
+        self.assertEqual(report['forbidden_tokens_review']['tokens'], [])
+        self.assertFalse(report['forbidden_tokens_review']['placeholder_used'])
+        self.assertFalse(find_unresolved_human_review(report['effective_config']))
+        config_mod.validate_config(report['effective_config'])
+
+    def test_forbidden_tokens_override_clears_placeholder_and_marks_origin(self):
+        draft, report = derive_draft_from_dumps(
+            source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+            shared_shader_dir=self.shared, shared_shader_count=0,
+            bundle_hashes=self.hashes,
+            forbidden_tokens=['KamiyaNao', 'TakamoriAiko', 'KamiyaNao'])
+        self.assertEqual(draft['validation']['forbidden_tokens'], ['KamiyaNao', 'TakamoriAiko'])
+        self.assertEqual(report['effective_config']['validation']['forbidden_tokens'],
+                         ['KamiyaNao', 'TakamoriAiko'])
+        review = report['forbidden_tokens_review']
+        self.assertFalse(review['placeholder_used'])
+        self.assertEqual(review['tokens'], ['KamiyaNao', 'TakamoriAiko'])
+        self.assertEqual(review['origins']['KamiyaNao'], ['cli_forbidden_token'])
+        self.assertFalse(find_unresolved_human_review(report['effective_config']))
+        config_mod.validate_config(report['effective_config'])
 
     def test_ambiguous_bundle_fixture_fails_before_guessing(self):
         with tempfile.TemporaryDirectory() as td:
@@ -342,6 +403,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
         self.assertEqual(defaults['blender']['render_previews'], True)
         self.assertEqual(defaults['unity']['target_version'], '2022.3.22f1')
 
+    @requires_fixtures
     def test_existing_configs_merge_unchanged(self):
         for p in sorted((FIXTURES / 'configs/legacy').glob('*.json')):
             raw = json.loads(p.read_text())
@@ -357,6 +419,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
         p.write_text(json.dumps(base))
         return p
 
+    @requires_fixtures
     def test_plan_reports_not_ready_for_unresolved_human_review(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._unresolved_config(td)
@@ -374,6 +437,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
             paths = {u['path'] for u in plan['unresolved_human_review_fields']}
             self.assertIn('validation.forbidden_tokens[0]', paths)
 
+    @requires_fixtures
     def test_plan_reports_ready_for_resolved_config(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / 'ready.json'
@@ -386,6 +450,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
             self.assertTrue(data['config_ready'])
             self.assertEqual(data['readiness'], 'READY')
 
+    @requires_fixtures
     def test_run_rejects_unresolved_human_review_before_creating_output(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._unresolved_config(td)
@@ -397,6 +462,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
             self.assertIn('unresolved human-review placeholder values', err.getvalue())
             self.assertFalse(outdir.exists())
 
+    @requires_fixtures
     def test_batch_marks_unresolved_config_failed_without_running(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._unresolved_config(td)

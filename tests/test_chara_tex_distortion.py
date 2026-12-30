@@ -4,10 +4,11 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-TEMPLATES = ROOT / 'tools/character_pipeline/templates/shaders'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, requires_repo_files)
+TEMPLATES = TEMPLATES_ROOT / 'shaders'
 EVIDENCE = ROOT / 'research/chara_tex_distortion/evidence.json'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline import shader_registry
 from character_pipeline.stages import validation as V
 
@@ -36,6 +37,7 @@ class CharaTexDistortionApprovalTests(unittest.TestCase):
         self.assertTrue(entry.get('inferred_behavior'))
         self.assertTrue(entry.get('unknown_behavior'))
 
+    @requires_repo_files('research/chara_tex_distortion/evidence.json')
     def test_template_declares_all_canonical_and_serialized_properties(self):
         src = self._source()
         with open(EVIDENCE, encoding='utf-8') as fh:
@@ -52,6 +54,7 @@ class CharaTexDistortionApprovalTests(unittest.TestCase):
         self.assertIn('Shader "Cygames/3DLive/Chara/CharaTexDistortion"', src)
         self.assertIn('Fallback "Cygames/3DLive/Chara/CharaDefaultNoOutLine"', src)
 
+    @requires_repo_files('research/chara_tex_distortion/evidence.json')
     def test_channel_mapping_verified_and_used_explicitly(self):
         src = self._source()
         self.assertIn('float2 scroll = float2(layer.x, layer.y)', src)

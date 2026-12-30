@@ -8,6 +8,8 @@ from .util import (ROOT, read_json, stable_guid, resolve_user_path, resolve_conf
                    resource_text, resource_path, sha256_file)
 from .errors import ConfigValidationError
 
+IS_WINDOWS = os.name == 'nt'
+
 KEYS = {
  'schema_version','pipeline_version','run_name','character','costume','names','source','tools',
  'geometry','armature','materials','animation','blender','unity','validation'
@@ -103,7 +105,7 @@ def configured_variants(cfg: dict) -> list[str]:
             return filtered
     return variants
 
-ALLOW_EMPTY = {'shader_keywords', 'texture_name', 'shader_names_embedded_extra', 'rest_equivalent_clips_expected'}
+ALLOW_EMPTY = {'shader_keywords', 'texture_name', 'shader_names_embedded_extra', 'rest_equivalent_clips_expected', 'fbx_zlib_preload', 'forbidden_tokens'}
 
 def _check_obj(obj, required, allowed, where):
     if not isinstance(obj, dict): _fail(f"{where}: expected object")
@@ -137,11 +139,28 @@ def bundled_unity_template_project() -> Path:
     return resource_path('templates/unity_project')
 
 
+def _user_defaults_candidates() -> list[Path]:
+    if IS_WINDOWS:
+        appdata = os.environ.get('APPDATA')
+        base = Path(appdata).expanduser() if appdata else (Path.home() / 'AppData' / 'Roaming')
+        candidates = [base / 'character_pipeline' / 'defaults.json']
+        # Keep XDG lookup as a compatibility fallback when explicitly configured.
+        xdg = os.environ.get('XDG_CONFIG_HOME')
+        if xdg:
+            candidates.append(Path(xdg).expanduser() / 'character_pipeline' / 'defaults.json')
+        return candidates
+    xdg = os.environ.get('XDG_CONFIG_HOME')
+    base = Path(xdg).expanduser() if xdg else (Path.home() / '.config')
+    return [base / 'character_pipeline' / 'defaults.json']
+
+
 def defaults_override_path(path: str | Path | None = None) -> Path | None:
     """Return the user defaults override file path, if one is configured.
 
-    Precedence: explicit path > CHARACTER_PIPELINE_DEFAULTS > XDG user config
-    (~/.config/character_pipeline/defaults.json). Explicit/env paths must exist.
+    Precedence: explicit path > CHARACTER_PIPELINE_DEFAULTS > platform user config
+    (%APPDATA%\\character_pipeline\\defaults.json on Windows, otherwise
+    ${XDG_CONFIG_HOME:-~/.config}/character_pipeline/defaults.json). Explicit/env
+    paths must exist.
     """
     if path is not None:
         p = resolve_user_path(path)
@@ -154,10 +173,10 @@ def defaults_override_path(path: str | Path | None = None) -> Path | None:
         if not p.is_file():
             raise ConfigValidationError(f'shared defaults override file not found: {p}')
         return p
-    xdg = os.environ.get('XDG_CONFIG_HOME')
-    base = Path(xdg).expanduser() if xdg else (Path.home() / '.config')
-    candidate = base / 'character_pipeline' / 'defaults.json'
-    return candidate if candidate.is_file() else None
+    for candidate in _user_defaults_candidates():
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _validate_defaults_object(data, label: str) -> dict:
@@ -165,16 +184,46 @@ def _validate_defaults_object(data, label: str) -> dict:
         raise ConfigValidationError(f'{label} must be a JSON object')
     unknown = sorted(set(data) - KEYS)
     if unknown:
-        raise ConfigValidationError(f'{label} has unknown top-level keys: {unknown}')
+        raise ConfigValidationError(
+            f'{label} has unknown top-level keys: {unknown}; valid keys: {sorted(KEYS)}')
     return data
 
 
 def _read_defaults_override(p: Path) -> dict:
     try:
-        data = json.loads(p.read_text(encoding='utf-8'))
+        data = json.loads(p.read_text(encoding='utf-8-sig'))
     except Exception as exc:
         raise ConfigValidationError(f'shared defaults file is not valid JSON: {p}: {exc}') from exc
     return _validate_defaults_object(data, f'shared defaults file {p}')
+
+
+def _windows_blender_default(root: Path) -> str:
+    tools_dir = Path(root) / 'tools'
+    if tools_dir.is_dir():
+        for candidate in sorted(tools_dir.glob('blender*/blender.exe')):
+            try:
+                return candidate.relative_to(root).as_posix()
+            except ValueError:
+                return str(candidate)
+    return 'tools/blender-5.3.1-windows-x64/blender.exe'
+
+
+def _apply_platform_defaults(base: dict, *, windows: bool, env: dict | None = None,
+                             root: Path = ROOT) -> None:
+    """Apply platform-specific built-in tool defaults in place (Windows only)."""
+    if not windows:
+        return
+    environ = os.environ if env is None else env
+    tools = base.setdefault('tools', {})
+    tools['python'] = 'python'
+    program_files = environ.get('ProgramFiles') or environ.get('ProgramW6432') or r'C:\Program Files'
+    tools['dotnet_root'] = str(Path(program_files) / 'dotnet')
+    tools['assetstudio_executable'] = 'tools/AssetStudioModCli/AssetStudioModCLI.exe'
+    tools['fbx_zlib_preload'] = ''
+    blender = base.setdefault('blender', {})
+    default_blender = _windows_blender_default(root)
+    blender['primary_executable'] = default_blender
+    blender['secondary_executable'] = default_blender
 
 
 def _resolve_defaults_paths(data: dict, base_dir: Path, *, legacy_root: Path = ROOT,
@@ -210,11 +259,12 @@ def load_defaults(path: str | Path | None = None) -> dict:
     paths in an override file resolve against that file's directory.
     """
     try:
-        builtin = json.loads(resource_text('defaults.json'))
+        builtin = json.loads(resource_text('defaults.json', encoding='utf-8-sig'))
     except Exception as exc:
         raise ConfigValidationError(f'shared defaults resource is not valid JSON: {DEFAULTS_PATH}: {exc}') from exc
     _validate_defaults_object(builtin, 'shared defaults resource')
     base = copy.deepcopy(builtin)
+    _apply_platform_defaults(base, windows=IS_WINDOWS)
     # Bundled templates resolve from packaged resources; external tool paths and
     # runtime data roots resolve from the active repo/cwd root, never from the
     # installed package directory.
@@ -726,6 +776,51 @@ def validate_config(data: dict, *, config_path=None) -> dict:
             label = 'source root does not exist' if key == 'source_root' else 'shared shader root does not exist'
             _fail(f'{label}: {value}')
     return data
+
+
+def preflight_tool_paths(cfg: dict, *, require_assetstudio: bool = True,
+                         require_dotnet: bool = True, require_blender: bool = False) -> dict:
+    """Resolve configured external tools and raise one actionable error if missing.
+
+    Returns the resolved paths when all required tools exist. Does not execute tools.
+    """
+    from .util import resolve_config_path
+    resolved = {}
+    problems = []
+    override_hint = (
+        'Create or update a defaults override JSON (for example examples/windows/defaults.windows.json) '
+        'and pass it with --defaults PATH or set CHARACTER_PIPELINE_DEFAULTS.')
+    if require_assetstudio:
+        raw = cfg['tools']['assetstudio_executable']
+        path = resolve_config_path(raw, config_path=cfg.get('_path'), legacy_root=ROOT)
+        resolved['assetstudio_executable'] = str(path)
+        if not path.is_file():
+            win_hint = (' On Windows install AssetStudioModCLI v0.20.0 portable '
+                        '(AssetStudioModCLI.exe) under tools/AssetStudioModCli/.') if IS_WINDOWS else ''
+            problems.append(
+                f'assetstudio_executable not found: configured {raw!r}, resolved {path!s}.{win_hint} {override_hint}')
+    if require_dotnet:
+        raw = cfg['tools']['dotnet_root']
+        root = resolve_config_path(raw, config_path=cfg.get('_path'), legacy_root=ROOT)
+        exe = root / ('dotnet.exe' if IS_WINDOWS else 'dotnet')
+        resolved['dotnet_root'] = str(root)
+        resolved['dotnet_executable'] = str(exe)
+        if not root.is_dir() or not exe.is_file():
+            problems.append(
+                f'dotnet_root is missing the dotnet executable: configured {raw!r}, resolved {root!s}, '
+                f'expected {exe!s}. Install the .NET 10 runtime (Microsoft.NETCore.App 10.x) and point '
+                f'tools.dotnet_root at the directory containing dotnet.exe/dotnet. {override_hint}')
+    if require_blender:
+        raw = cfg['blender']['primary_executable']
+        path = resolve_config_path(raw, config_path=cfg.get('_path'), legacy_root=ROOT)
+        resolved['blender_primary_executable'] = str(path)
+        if not path.is_file():
+            win_hint = ' On Windows download Blender 5.3.1 for Windows x64 (blender.exe).' if IS_WINDOWS else ''
+            problems.append(
+                f'blender.primary_executable not found: configured {raw!r}, resolved {path!s}.{win_hint} {override_hint}')
+    if problems:
+        raise ConfigValidationError('; '.join(problems))
+    return resolved
 
 
 def resolve_unity_template_project(cfg: dict) -> Path:

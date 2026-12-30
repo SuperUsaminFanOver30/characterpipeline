@@ -6,9 +6,10 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-TEMPLATES = ROOT / 'tools/character_pipeline/templates/shaders'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+TEMPLATES = TEMPLATES_ROOT / 'shaders'
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import shader_registry
 from character_pipeline.runner import StageContext, WORK_PROFILE_CANDIDATE_ASSETS
@@ -19,7 +20,7 @@ from character_pipeline.util import write_json
 
 class MaterialIndexingTests(unittest.TestCase):
     def test_index_material_dumps_scans_once_and_parses_matched_files_once(self):
-        with tempfile.TemporaryDirectory(prefix='p22_mats_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p22_mats_') as td:
             dump_dir = Path(td) / 'dump'
             dump_dir.mkdir()
             (dump_dir / 'M_A @11.json').write_text(json.dumps({'m_Name': 'M_A', 'v': 1}))
@@ -102,7 +103,7 @@ class RegistryCacheTests(unittest.TestCase):
 
 class Stage02SinglePassTests(unittest.TestCase):
     def test_analysis_collects_classifications_and_dependencies_in_one_parse_pass(self):
-        with tempfile.TemporaryDirectory(prefix='p22_stage02_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p22_stage02_') as td:
             td = Path(td)
             cfg = {
                 'run_name': 'p22', '_path': 'p22.json',

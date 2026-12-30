@@ -15,7 +15,7 @@ from .config import find_unresolved_human_review
 from .unity_emit import (CS_META, DEFAULT_META, FOLDER_META, NATIVE_META, PREFAB_META, TEXT_META,
                          remap_material_guid_refs, render_fbx_meta, render_prefab_yaml)
 from .util import (ROOT, ensure_workspace, read_json, sha256_file, workspace_root, write_bytes_atomic,
-                   write_text, resource_text)
+                   write_text, resource_text, path_for_io, extended_path, remove_tree)
 from .shared_common import (COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR,
                             SHARED_CODE_ROOT, SHARED_NAMESPACE, SharedProjectError, _extract_guid,
                             _fail, _sha_bytes)
@@ -262,10 +262,10 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
     # textures files
     for name, rel, new_g, ta, variant in selected_textures:
         src = proposed_assets / ta['file']
-        if not src.is_file():
+        if not path_for_io(src).is_file():
             # report path is relative to proposed root
             src = proposed_root / ta['file']
-        if not src.is_file():
+        if not path_for_io(src).is_file():
             _fail(f'stage04 texture file missing for {name}: {ta.get("file")}')
         src_meta = Path(str(src) + '.meta')
         mtxt = src_meta.read_text(encoding='utf-8') if src_meta.exists() else NATIVE_META.format(guid=new_g)
@@ -281,7 +281,7 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         runtime_anims = build_runtime_anim_for_shared(cfg, work_dir)
     anim_file_list = sorted(anim_src_dir.glob('*.anim')) + [anim_src_dir / 'facial_pose_data.json']
     for ap in anim_file_list:
-        if not ap.is_file():
+        if not path_for_io(ap).is_file():
             continue
         rel = f'Assets/Characters/{cid}/Resources/{cid}/Animations/{ap.name}'
         new_g = costume_guid(cid, rel)
@@ -363,7 +363,7 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         fg = vm['fbxGuid']
         geo_entry = geo_report.get('variants', {}).get(variant_key, {})
         fbx_src = ROOT / geo_entry.get('fbx_path', '')
-        if not fbx_src.is_file():
+        if not path_for_io(fbx_src).is_file():
             _fail(f'stage03 fbx missing for {cid}/{label}: {geo_entry.get("fbx_path")}')
         mt = render_fbx_meta(fg, vm['slots'])
         _store_candidate_file(files, fbx_rel, fbx_src, staging_dir, kind='model', variant=variant_key)
@@ -456,14 +456,15 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
             digest = rec.get('sha256')
             if digest is None:
                 raise RuntimeError(f'candidate file has neither staged content nor sha256: {rel}')
-            if staging_dir is not None and not (Path(staging_dir) / rel).is_file():
+            if staging_dir is not None and not path_for_io(Path(staging_dir) / rel).is_file():
                 raise RuntimeError(f'staged candidate file missing: {rel}')
         else:
             digest = rec.get('sha256') or _sha_bytes(data)
             if staging_dir is not None:
                 dst = Path(staging_dir) / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_bytes(data)
+                io_dst = path_for_io(dst)
+                io_dst.parent.mkdir(parents=True, exist_ok=True)
+                io_dst.write_bytes(data)
                 rec['sha256'] = digest
                 rec.pop('content', None)
         entry = {'sha256': digest, 'kind': rec.get('kind')}
@@ -472,7 +473,7 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         if rel.endswith('.meta'):
             g = rec.get('guid')
             if not g:
-                meta_bytes = data if data is not None else (Path(staging_dir) / rel).read_bytes()
+                meta_bytes = data if data is not None else path_for_io(Path(staging_dir) / rel).read_bytes()
                 g = _extract_guid(meta_bytes.decode('utf-8', errors='replace'))
             entry['guid'] = g
         manifest_files[rel] = entry
@@ -517,7 +518,7 @@ def _atomic_write_bytes(path: Path, data: bytes):
 
 def _copy_stream(src: Path, dst: Path, *, with_hash: bool = False) -> str | None:
     digest = hashlib.sha256() if with_hash else None
-    with Path(src).open('rb') as fsrc, Path(dst).open('wb') as fdst:
+    with path_for_io(src).open('rb') as fsrc, path_for_io(dst).open('wb') as fdst:
         while True:
             chunk = fsrc.read(1 << 20)
             if not chunk:
@@ -529,15 +530,14 @@ def _copy_stream(src: Path, dst: Path, *, with_hash: bool = False) -> str | None
 
 
 def _atomic_copy_file(path: Path, src: Path):
-    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    path = Path(path); path_for_io(path).parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
     try:
         _copy_stream(Path(src), tmp, with_hash=False)
-        tmp.replace(path)
+        os.replace(extended_path(tmp), extended_path(path))
     finally:
         try:
-            if tmp.exists():
-                tmp.unlink()
+            os.unlink(extended_path(tmp))
         except OSError:
             pass
 
@@ -549,42 +549,43 @@ def _store_candidate_bytes(files: dict, rel: str, data: bytes, staging_dir: Path
         return
     digest = _sha_bytes(data)
     dst = Path(staging_dir) / rel
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(data)
+    io_dst = path_for_io(dst)
+    io_dst.parent.mkdir(parents=True, exist_ok=True)
+    io_dst.write_bytes(data)
     files[rel] = {'sha256': digest, 'kind': kind, 'variant': variant}
 
 
 def _store_candidate_file(files: dict, rel: str, src: Path, staging_dir: Path | None, *,
                           kind: str, variant=None) -> None:
     if staging_dir is None:
-        files[rel] = {'content': Path(src).read_bytes(), 'kind': kind, 'variant': variant}
+        files[rel] = {'content': path_for_io(Path(src)).read_bytes(), 'kind': kind, 'variant': variant}
         return
     dst = Path(staging_dir) / rel
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    path_for_io(dst).parent.mkdir(parents=True, exist_ok=True)
     digest = _copy_stream(Path(src), dst, with_hash=True)
     files[rel] = {'sha256': digest, 'kind': kind, 'variant': variant}
 
 
 def _backup_costume_state(project: Path, cid: str, backup_dir: Path):
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    path_for_io(backup_dir).mkdir(parents=True, exist_ok=True)
     target = project / 'Assets/Characters' / cid
-    if target.exists():
-        shutil.copytree(target, backup_dir / 'costume')
+    if path_for_io(target).exists():
+        shutil.copytree(extended_path(target), extended_path(backup_dir / 'costume'))
     root_meta = project / 'Assets/Characters' / (cid + '.meta')
-    if root_meta.is_file():
-        shutil.copy2(root_meta, backup_dir / 'root.meta')
+    if path_for_io(root_meta).is_file():
+        shutil.copy2(extended_path(root_meta), extended_path(backup_dir / 'root.meta'))
     mpath = project / COSTUME_MANIFEST_DIR / f'{cid}.json'
-    if mpath.exists():
-        shutil.copy2(mpath, backup_dir / 'manifest.json')
+    if path_for_io(mpath).exists():
+        shutil.copy2(extended_path(mpath), extended_path(backup_dir / 'manifest.json'))
     mig = project / MIGRATION_DIR / f'{cid}.json'
-    if mig.exists():
-        shutil.copy2(mig, backup_dir / 'migration.json')
+    if path_for_io(mig).exists():
+        shutil.copy2(extended_path(mig), extended_path(backup_dir / 'migration.json'))
 
 
 def _restore_costume_state(project: Path, cid: str, backup_dir: Path):
     target = project / 'Assets/Characters' / cid
     if target.exists():
-        shutil.rmtree(target)
+        remove_tree(target)
     if (backup_dir / 'costume').exists():
         shutil.copytree(backup_dir / 'costume', target)
     root_meta = project / 'Assets/Characters' / (cid + '.meta')
@@ -631,4 +632,4 @@ def _candidate_staging_dir(ws: Path, cid: str):
     try:
         yield staging
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        remove_tree(staging, ignore_errors=True)

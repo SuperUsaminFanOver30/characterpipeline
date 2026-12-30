@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
 from character_pipeline.cache_ops import cache_info, cache_prune
@@ -38,7 +39,7 @@ class CacheCommandTests(unittest.TestCase):
         return ws, cache, files
 
     def test_cache_info_reports_sizes_without_creating_or_deleting(self):
-        with tempfile.TemporaryDirectory(prefix='p33_info_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p33_info_') as td:
             td = Path(td)
             ws, cache, files = self._make_workspace(td)
             before = _snapshot(ws)
@@ -69,7 +70,7 @@ class CacheCommandTests(unittest.TestCase):
             self.assertFalse((empty / 'cache').exists())
 
     def test_cache_prune_defaults_to_dry_run_and_apply_is_explicit_and_filtered(self):
-        with tempfile.TemporaryDirectory(prefix='p33_prune_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p33_prune_') as td:
             td = Path(td)
             ws, cache, files = self._make_workspace(td)
             out = io.StringIO()
@@ -130,7 +131,7 @@ class CacheCommandTests(unittest.TestCase):
             self.assertEqual(post['apparent_bytes'], len(b'KEEP'))
 
     def test_cache_prune_rejects_conflicting_cli_flags(self):
-        with tempfile.TemporaryDirectory(prefix='p33_flags_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p33_flags_') as td:
             ws = Path(td) / 'ws'
             with contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:

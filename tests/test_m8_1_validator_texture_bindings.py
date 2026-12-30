@@ -2,9 +2,10 @@ import json, re, shutil, tempfile, unittest
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.config import load_config
 from character_pipeline.stages import validation as V
 from character_pipeline.stages.materials import derive_source_texture_binding_state, derive_source_texture_bindings, _make_material_yaml

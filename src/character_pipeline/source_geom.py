@@ -2,7 +2,7 @@
 import base64, collections, glob, hashlib, json, math, re, struct, sys
 from pathlib import Path
 from .asset_classifier import classify_asset
-from .util import ROOT
+from .util import ROOT, extended_path, read_text_path, path_for_io
 
 
 class SourceContext:
@@ -62,7 +62,7 @@ def load_bundle(stem, context=None):
         m = re.search(r'@(-?\d+)\.json$', f.name)
         if not m: continue
         pid = int(m.group(1))
-        d = json.loads(f.read_text(encoding='utf-8'))
+        d = json.loads(read_text_path(f, encoding='utf-8'))
         records[pid] = {'path_id': pid, 'type': asset_type(d), 'data': d, 'json_path': str(f),
                         'rel_path': str(f.relative_to(dump))}
     return bundle_from_records(stem, dump, records)
@@ -149,7 +149,7 @@ def _parse_unityfs_header_bytes(b):
 
 
 def parse_unityfs_header(path):
-    with Path(path).open('rb') as fh:
+    with path_for_io(path).open('rb') as fh:
         return _parse_unityfs_header_bytes(fh.read(512))
 
 BP = {0:4,1:2,2:1,3:1,4:4,5:4,6:2,7:2,8:1,9:1,10:4,11:4,12:1,13:1}
@@ -190,7 +190,7 @@ def _read_mesh_vertex_block(stem, mesh_data, context=None):
     offset = int(declared.get('Offset', 0)); size = int(declared.get('Size', 0))
     stream_data = mesh_data.get('m_StreamData') or {}
     starts, total = stream_layout(channels, nv)
-    with unwrapped.open('rb') as fh:
+    with path_for_io(unwrapped).open('rb') as fh:
         header = _parse_unityfs_header_bytes(fh.read(512))
         base = header['block_data_start'] + offset
         if base < 0 or size < 0:

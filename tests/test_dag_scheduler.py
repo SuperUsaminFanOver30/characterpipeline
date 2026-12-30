@@ -7,9 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline.cli import build_parser
 from character_pipeline.runner import run_pipeline, STAGE_ORDER
@@ -29,6 +30,7 @@ def _write_stage(ctx, sid):
         (sd / 'static_validation.json').write_text(json.dumps({'status': 'PASSED'}) + '\n')
 
 
+@requires_fixtures
 class DagSchedulerTests(unittest.TestCase):
     def test_dag_runs_independent_branches_in_parallel_and_waits_for_dependencies(self):
         calls = []
@@ -58,7 +60,7 @@ class DagSchedulerTests(unittest.TestCase):
                 done[sid].set()
             return SimpleNamespace(run=run)
 
-        with tempfile.TemporaryDirectory(prefix='p19_dag_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p19_dag_') as td:
             ws = Path(td) / 'ws'
             with mock.patch('character_pipeline.runner._stage_module', side_effect=stage_factory), \
                  mock.patch('character_pipeline.runner.compute_fingerprint', return_value=FAKE_FP):
@@ -83,7 +85,7 @@ class DagSchedulerTests(unittest.TestCase):
                 _write_stage(ctx, sid)
             return SimpleNamespace(run=run)
 
-        with tempfile.TemporaryDirectory(prefix='p19_dag_fail_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p19_dag_fail_') as td:
             ws = Path(td) / 'ws'
             with mock.patch('character_pipeline.runner._stage_module', side_effect=stage_factory), \
                  mock.patch('character_pipeline.runner.compute_fingerprint', return_value=FAKE_FP):
@@ -117,7 +119,7 @@ class DagSchedulerTests(unittest.TestCase):
                 _write_stage(ctx, sid)
             return SimpleNamespace(run=run)
 
-        with tempfile.TemporaryDirectory(prefix='p19_dag_resume_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p19_dag_resume_') as td:
             ws = Path(td) / 'ws'
             with mock.patch('character_pipeline.runner._stage_module', side_effect=stage_factory), \
                  mock.patch('character_pipeline.runner.compute_fingerprint', return_value=FAKE_FP):
@@ -147,7 +149,7 @@ class DagSchedulerTests(unittest.TestCase):
                 _write_stage(ctx, sid)
             return SimpleNamespace(run=run)
 
-        with tempfile.TemporaryDirectory(prefix='p19_dag_slice_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p19_dag_slice_') as td:
             ws = Path(td) / 'ws'
             with mock.patch('character_pipeline.runner._stage_module', side_effect=stage_factory), \
                  mock.patch('character_pipeline.runner.compute_fingerprint', return_value=FAKE_FP):

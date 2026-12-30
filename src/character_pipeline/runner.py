@@ -3,7 +3,7 @@ import shutil
 import traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
-from .config import config_hash, load_config, find_unresolved_human_review, is_hq_only
+from .config import config_hash, load_config, find_unresolved_human_review, is_hq_only, preflight_tool_paths
 from .util import ROOT, read_json, write_json, tree_manifest, json_hash, resolve_user_path, workspace_root, ensure_workspace
 from .fingerprint import (
     SourceManifest, build_source_manifest, pipeline_code_hashes, tool_identities,
@@ -218,6 +218,11 @@ def run_pipeline(cfg_or_path, output_dir=None, *, from_stage=None, to_stage=None
     if start_i > end_i: raise CliUsageError('--from stage must not be after --to stage')
     requested_start_i = start_i
     requested_end_i = end_i
+    selected_stages = set(STAGE_ORDER[start_i:end_i + 1])
+    need_assetstudio = bool(selected_stages & {'02_analysis', '03_geometry', '04_materials'})
+    need_blender = bool(selected_stages & {'03_geometry', '06_blender'})
+    preflight_tool_paths(cfg, require_assetstudio=need_assetstudio,
+                         require_dotnet=need_assetstudio, require_blender=need_blender)
     source_manifest = build_source_manifest(cfg)
     fp = compute_fingerprint(cfg, source_manifest=source_manifest)
     manifest_path = run_dir / 'run_manifest.json'

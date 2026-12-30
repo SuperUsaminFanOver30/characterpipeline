@@ -8,11 +8,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
 SHARED_FIXTURE = FIXTURES / 'shared_project'
 WORK = FIXTURES / 'work'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import shared_project as SP
 from character_pipeline.config import load_config
@@ -20,7 +21,7 @@ from character_pipeline.config import load_config
 
 class ProjectSnapshotTests(unittest.TestCase):
     def test_snapshot_single_walk_filters_drift_and_caches_lazy_data(self):
-        with tempfile.TemporaryDirectory(prefix='p24_snap_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p24_snap_') as td:
             root = Path(td)
             (root / 'Assets').mkdir()
             (root / 'Pipeline').mkdir()
@@ -48,7 +49,7 @@ class ProjectSnapshotTests(unittest.TestCase):
             self.assertEqual(snap.guid('Assets/a.txt.meta'), 'a' * 32)
 
     def test_snapshot_hashes_each_file_once(self):
-        with tempfile.TemporaryDirectory(prefix='p24_snap_cache_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p24_snap_cache_') as td:
             root = Path(td)
             (root / 'Assets').mkdir()
             (root / 'Assets/f.txt').write_text('payload', encoding='utf-8')
@@ -63,6 +64,7 @@ class ProjectSnapshotTests(unittest.TestCase):
             self.assertEqual(calls, ['f.txt'])
 
 
+@requires_fixtures
 class StreamingCandidateTests(unittest.TestCase):
     def test_staged_candidate_matches_in_memory_and_stores_no_content_bytes(self):
         cid = 'tada_riina_dear_my_music'
@@ -71,7 +73,7 @@ class StreamingCandidateTests(unittest.TestCase):
         shared_manifest = json.loads((SHARED_FIXTURE / 'Pipeline/shared_project.json').read_text())
         work = WORK / cid
         mem_built = SP._build_costume_candidate(cfg, work, cid, variants, shared_manifest, staging_dir=None)
-        with tempfile.TemporaryDirectory(prefix='p24_stage_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p24_stage_') as td:
             stage = Path(td) / 'staging'
             staged_built = SP._build_costume_candidate(cfg, work, cid, variants, shared_manifest,
                                                        staging_dir=stage)
@@ -87,7 +89,7 @@ class StreamingCandidateTests(unittest.TestCase):
                 self.assertIn('content', rec, rel)
 
     def test_candidate_staging_dir_cleans_up_success_and_failure(self):
-        with tempfile.TemporaryDirectory(prefix='p24_stage_clean_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p24_stage_clean_') as td:
             ws = Path(td) / 'workspace'
             with SP._candidate_staging_dir(ws, 'cid') as stage:
                 self.assertTrue(stage.is_dir())
@@ -104,10 +106,11 @@ class StreamingCandidateTests(unittest.TestCase):
             self.assertEqual(list((ws / 'cache/cid').glob('.shared_candidate_*')), [])
 
 
+@requires_fixtures
 class ValidationCacheTests(unittest.TestCase):
     def test_validation_cache_hit_matches_uncached_and_global_drift_still_catches_non_target_mutation(self):
         self.assertTrue((SHARED_FIXTURE / 'Pipeline/shared_project.json').is_file())
-        with tempfile.TemporaryDirectory(prefix='p24_valcache_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p24_valcache_') as td:
             td = Path(td)
             proj = td / 'shared_project'
             shutil.copytree(SHARED_FIXTURE, proj)

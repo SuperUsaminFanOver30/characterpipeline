@@ -34,6 +34,9 @@ def validate_workspace(workspace=None, *, shared_project=None, export_project=No
     config_root = ws / 'configs'
     if config_root.is_dir():
         for p in sorted(config_root.rglob('*.json')):
+            if p.name == 'draft.json' or p.name.endswith('.report.json'):
+                # init-config default draft/report artifacts are not approved configs.
+                continue
             rel = p.relative_to(ws).as_posix()
             try:
                 cfg = load_config(p)

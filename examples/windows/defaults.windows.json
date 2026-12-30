@@ -1,0 +1,11 @@
+{
+  "tools": {
+    "python": "python",
+    "assetstudio_executable": "../../../AssetStudioModCli/AssetStudioModCLI.exe",
+    "dotnet_root": "C:/Program Files/dotnet"
+  },
+  "blender": {
+    "primary_executable": "../../../blender-5.3.1-windows-x64/blender.exe",
+    "secondary_executable": "../../../blender-5.3.1-windows-x64/blender.exe"
+  }
+}

@@ -6,9 +6,10 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import asset_classifier as AC
 from character_pipeline import source_anim as A
@@ -17,8 +18,10 @@ from character_pipeline import unity_emit as UE
 from character_pipeline.anim_writer import make_anim_yaml, make_editor_anim_yaml, make_runtime_anim_yaml
 from character_pipeline.shared_project import _shared_payload_digest, build_shared_payload
 from character_pipeline.stages import analysis as analysis_stage
+from character_pipeline.util import templates_root
 
 
+@requires_fixtures
 class AnimWriterConsolidationTests(unittest.TestCase):
     def test_modes_match_fixture_editor_and_runtime_anim_bytes(self):
         work = FIXTURES / 'work/tada_riina_dear_my_music'
@@ -48,10 +51,12 @@ class AnimWriterConsolidationTests(unittest.TestCase):
 
 class SharedEmitPrimitiveTests(unittest.TestCase):
     def test_controller_single_source_matches_both_modes_golden_hashes(self):
-        canonical = ROOT / 'tools/character_pipeline/templates/cs/controller.cs.tmpl'
-        shared_link = ROOT / 'tools/character_pipeline/templates/shared/runtime/CharacterPrototypeController.cs'
-        self.assertTrue(shared_link.is_symlink())
-        self.assertEqual(shared_link.resolve(), canonical.resolve())
+        canonical = templates_root() / 'cs/controller.cs.tmpl'
+        shared_file = templates_root() / 'shared/runtime/CharacterPrototypeController.cs'
+        self.assertTrue(canonical.is_file())
+        self.assertTrue(shared_file.is_file())
+        self.assertFalse(shared_file.is_symlink())
+        self.assertEqual(shared_file.read_bytes(), canonical.read_bytes())
         template = canonical.read_text()
         shared = UE.render_shared_controller_cs(template)
         standalone = UE.render_standalone_controller_cs(template, {
@@ -66,6 +71,7 @@ class SharedEmitPrimitiveTests(unittest.TestCase):
         self.assertEqual(files[ctrl_rel]['content'].decode('utf-8'), shared)
         self.assertEqual(manifest[ctrl_rel]['sha256'], hashlib.sha256(shared.encode()).hexdigest())
 
+    @requires_fixtures
     def test_meta_fbx_prefab_and_guid_remap_helpers_match_fixture_artifacts(self):
         guid = 'a' * 32
         for kind in ('cs', 'shader', 'cginc', 'native', 'text', 'default', 'folder', 'prefab'):
@@ -93,6 +99,7 @@ class SharedEmitPrimitiveTests(unittest.TestCase):
         self.assertIn(prefab_rel, manifest['files'])
 
 
+@requires_fixtures
 class ClassifierConsolidationTests(unittest.TestCase):
     def test_golden_classification_counts_and_shared_predicates(self):
         root = FIXTURES / 'work/takamori_aiko_reception_of_smiles/stages/02_analysis/dumps/character'

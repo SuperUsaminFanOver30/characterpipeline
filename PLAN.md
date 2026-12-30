@@ -628,3 +628,545 @@ Effort/risk are relative planning estimates; measurability column states how the
 10. **Physical disk space vs reflink accounting:** What are the real unique extents used by `workspace/cache` and root `cache/` (`compsize`/`btrfs filesystem du`)? Needed to set safe cache size quotas without deleting shared extents unnecessarily.
 11. **AssetStudio CLI multi-bundle capability and `--load-all` RSS:** What do documented `AssetStudioModCLI --help` options allow for multi-file/directory input, and what is per-process peak RSS? Test in an isolated scratch dir before considering batching 21 `jsonDump` invocations into fewer processes.
 12. **Scope approval for `tools/unity_bundle_inspector` changes:** Stage 01 runs inspector `inspect` and `extract` as separate CLI processes, and `core.py` shows `extract_file` calls `_analyze_file` again (`478-484`), repeating hashing/decoding. Optimising inspector CLI/API to combine inspect+extract in one pass touches a third directory outside the two target paths — requires explicit scope approval.
+
+---
+
+# Character Pipeline — Windows UX & Compatibility Plan (Development Agent Brief)
+
+**Repo:** `C:\Users\%USER%\Desktop\New folder\characterpipeline` (commit `9ecc8c5`)  
+**Companion evidence:** `C:\Users\%USER%\Desktop\New folder\REPORT.md`  
+**Target host tested:** Windows 10 Enterprise LTSC 19044, 2 cores, 8 GB RAM, Python 3.15.3, .NET runtime 10.0.16 (`C:\Program Files\dotnet`), no `python`/`python3`/`dotnet` on `PATH`.  
+**Goal:** Make `character_pipeline` installable, runnable, and testable on Windows with the same safety/determinism guarantees as Linux, without breaking Linux/macOS or adding third-party Python runtime dependencies (stdlib only).
+
+---
+
+## 0. Evidence summary (why each item is needed)
+
+| Problem | Evidence from report |
+|---|---|
+| `locking.py` imports `fcntl` unconditionally | Every `add`/`shared-*` command and `scripts/validate_workspace.py` crashes with `ModuleNotFoundError: ... fcntl` on Windows; 18 test modules fail at import |
+| `CharacterPrototypeController.cs` absent from packaged templates | `shared-init` creates 42 payload files, then `shared-validate` fails 1/9 checks: `missing shared CharacterPrototypeController.cs`; packaging tests fail |
+| Source-checkout `templates/` link and `tests/fixtures/`, `research/`, `configs/` absent from git | 55 of 75 failing test blocks after shims need missing fixtures/research; tests hardcode `ROOT/tools/character_pipeline/...` |
+| Linux-only defaults | Packaged defaults: `python3`, `/usr/lib/dotnet`, `/usr/lib/x86_64-linux-gnu/libz.so.1`, `/opt/blender/5.3.1/blender`; AssetStudio fails with exit `2147516547` (`0x80008083`, ".NET location: Not found") if `dotnet_root` is wrong |
+| AssetStudioModCLI v0.20.0 portable needs .NET 10 installed | `AssetStudioModCLI_net10_portable.zip` has no bundled runtime; requires `Microsoft.NETCore.App 10.x` |
+| Windows timeout kill does not kill descendants | `util._kill_process_group` only uses `os.killpg` on POSIX; Windows test leaves grandchild alive and two locked `TemporaryFile` spool files in log dir |
+| Concurrent `write_json` fails on Windows | `os.replace` under concurrent writers raises `PermissionError: Access is denied` (5 errors in one test) |
+| Bash wrapper unusable on Windows | `character_pipeline` starts with `set -euo pipefail`; tests spawning it get `WinError 193 %1 is not a valid Win32 application` |
+| UTF-8 BOM rejected | PowerShell 5 `Set-Content -Encoding UTF8` produced BOM; loader raised `Unexpected UTF-8 BOM` |
+| No clean error for import failures | CLI imports `m15_add`/`shared_project` outside `try` blocks, producing raw tracebacks instead of the documented JSON/exit-code behavior |
+| No real inputs in repo | No costume `.unity3d` bundles and no `configs/*.json`; only stages 01–02 were exercised with a toy config |
+
+Verified working on Windows already (do not regress): CLI `--help`/`--version`/`cache-info`/`cache-prune`/`discover`; bundled inspector; AssetStudioModCLI v0.20.0 (`info`, `jsonDump`, `splitObjects`) with `dotnet_root=C:/Program Files/dotnet`; Blender 5.3.1 importing AssetStudio FBX; `pip install` console script `character_pipeline.exe`; stages 01–02 PASS on toy config.
+
+---
+
+## 1. Workstreams and priority
+
+### P0-1 — Cross-platform project lock (`locking.py`)
+
+**Files:** `src/character_pipeline/locking.py`, `tests/test_locking.py` (and any Windows-specific test module).
+
+**Current:** `import fcntl` at module top; `fcntl.flock(fd, LOCK_EX|LOCK_NB)` / `LOCK_UN`.
+
+**Requirements:**
+- Keep existing POSIX behavior byte-for-byte (lock path derivation, persistent lock file, `flock` non-blocking loop, metadata JSON written with pid/host/operation/target/acquired_at, `timeout` retry loop, `ProjectLockError` on busy with holder details, release in `finally`, never unlink lock file).
+- Add a small platform abstraction, e.g. `_try_acquire(fd)`, `_release(fd)`, selected at import time:
+  - POSIX: existing `fcntl.flock`.
+  - Windows: `msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)` after seeking to 0 and ensuring the file has at least 1 byte; map lock-violation `OSError` (winerror 33/36 / EACCES) to the busy path; release with `msvcrt.LK_UNLCK` at offset 0. Do not import `fcntl` on Windows.
+  - Optional fallback: if neither available, fail with a clear `ProjectLockError`/runtime message, not a raw traceback.
+- Keep `os.open(..., O_RDWR|O_CREAT, 0o644)` compatible on Windows.
+- `target_state_digest` unchanged.
+
+**Acceptance tests:**
+- On Windows: `shared-init --workspace <ws>` succeeds end-to-end (expected: status PASSED, 42+ payload files once P0-2 fixed).
+- Two concurrent `project_lock` acquisitions on same target: second raises `ProjectLockError` (`project busy: ... pid=...`), first release allows re-acquire; lock file persists.
+- `python -B -m character_pipeline shared-plan --config ...` no longer crashes with `fcntl` import error.
+- Existing POSIX tests remain unchanged/passing.
+
+---
+
+### P0-2 — Restore missing packaged runtime files
+
+**Files:** `src/character_pipeline/resources/templates/shared/runtime/`, `src/character_pipeline/resources/templates/cs/controller.cs.tmpl`, `pyproject.toml`, packaging tests `tests/test_p2_9_packaging_strictness.py`, `tests/test_p2_5_emit_consolidation.py`.
+
+**Requirements:**
+- Ensure `resources/templates/shared/runtime/CharacterPrototypeController.cs` exists with the same content as `resources/templates/cs/controller.cs.tmpl` (PLAN.md says it was a symlink; git clone on Windows has no symlink). Prefer a **real committed file** or generate/copy it deterministically at build time; do not rely on symlinks in git for runtime correctness. If keeping `controller.cs.tmpl` as canonical, add a check/test that both stay byte-identical (or generate the `.cs` from `.tmpl` during `shared_template_payload`/build).
+- Decide what to do with the legacy `tools/character_pipeline/templates/` convenience path expected by tests/README. Either:
+  - update tests/code to use `templates_root()`/`importlib.resources` exclusively (preferred), or
+  - ship a real `templates` copy (not a symlink) in the repo/source checkout.
+- Confirm wheel contents contain `character_pipeline/resources/templates/shared/runtime/CharacterPrototypeController.cs` and all other runtime templates.
+- Run `shared-init` then `shared-validate`: all 9 checks must PASS; `scripts/validate_workspace.py --workspace <ws>` exits 0 for an otherwise empty initialized workspace.
+
+**Acceptance tests:**
+- `shared-init` + `shared-validate` PASS (all 9 checks).
+- `test_controller_single_source_matches_both_modes_golden_hashes`, `test_defaults_and_runtime_templates_are_loaded_from_package_resources`, wheel-contents test updated/passing.
+- No regression in generated GUIDs/hashes (golden C# hashes).
+
+---
+
+### P1-1 — Windows defaults and tool resolution
+
+**Files:** `src/character_pipeline/resources/defaults.json`, `src/character_pipeline/config.py`, `src/character_pipeline/fingerprint.py`, `docs/configuration.md`, `README.md`, optional `examples/windows/`.
+
+**Requirements:**
+- Make platform-specific defaults explicit. Two acceptable designs (pick one, document it):
+  1. **Platform-aware defaults loader:** on `os.name == 'nt'`, resolve `tools.python` (`python`), `tools.dotnet_root` to `%ProgramFiles%\dotnet`, `tools.assetstudio_executable` to `<root>\tools\AssetStudioModCli\AssetStudioModCLI.exe`, Blender to a discovered path / documented placeholder; skip `fbx_zlib_preload` (POSIX-only; pipeline sets `LD_PRELOAD` only when non-empty on POSIX).
+  2. **Keep one neutral defaults file + ship `defaults.windows.example.json`** and improve docs with copy-paste instructions; keep runtime merge logic unchanged.
+- Improve `--defaults` error UX: report existing valid keys/paths; resolve relative paths against override file directory (already documented; verify on Windows with forward/back slashes).
+- Add `fbx_zlib_preload` handling: only pass `LD_PRELOAD` on POSIX; on Windows omit it or ignore blank values.
+- Consider resolving `AssetStudioModCLI` / `blender` with `.exe` suffix when configured without extension on Windows (optional, document behavior).
+- Add UTF-8 BOM tolerance (`utf-8-sig`) when reading defaults/config JSON files so PowerShell-created JSON works. Add negative test for invalid JSON still failing clearly.
+- Add friendly preflight errors when `assetstudio_executable`, `dotnet_root` (`dotnet.exe`), or Blender executable is missing: show the resolved path and a hint about Windows override JSON / .NET 10 requirement.
+
+**Acceptance tests:**
+- Windows: with documented `--defaults examples/windows/defaults.json`, AssetStudio jsonDump + splitObjects + Blender `--version` resolve without editing installed files.
+- Unit tests: override precedence still CLI `--defaults` > `CHARACTER_PIPELINE_DEFAULTS` > user config; relative paths resolve from override dir; BOM file accepted; missing tool paths produce actionable errors.
+- Linux defaults unchanged.
+
+---
+
+### P1-2 — Windows-friendly config discovery, layout, and bootstrap UX
+
+**Files:** `README.md`, `docs/configuration.md`, `docs/workspace-and-commands.md`, `docs/development.md`, `src/character_pipeline/cli.py`, new `scripts/doctor.py` or CLI `doctor` subcommand, optional `scripts/setup_windows.ps1` / `scripts/character_pipeline.cmd`.
+
+**Requirements:**
+- Document a Windows Quickstart with PowerShell:
+  - Python 3.11+ 64-bit; `py -3 -m venv .venv`; `.venv\Scripts\Activate.ps1`; `pip install .`; use `character_pipeline.exe` (not `./character_pipeline`, which is bash).
+  - Tool layout (`tools\AssetStudioModCli\AssetStudioModCLI.exe`, `tools\blender-5.3.1-windows-x64\blender.exe`, `models\<Character>\<Costume>\*.unity3d`, `shaders\*.unity3d`).
+  - .NET 10 runtime requirement (`dotnet --list-runtimes` must show `Microsoft.NETCore.App 10.x`); download link; note portable zip ≠ self-contained.
+  - Where to put user defaults on Windows: support/document `%APPDATA%\character_pipeline\defaults.json` or `CHARACTER_PIPELINE_DEFAULTS` (currently default lookup uses `${XDG_CONFIG_HOME:-~/.config}` which is unfamiliar on Windows). Keep existing precedence.
+  - Warn about PowerShell 5 UTF-8 BOM (or accept BOM per P1-1) and provide example written via `[IO.File]::WriteAllText(..., UTF8Encoding($false))` or `Set-Content -Encoding utf8NoBOM` in PowerShell 7.
+- Add a read-only **`doctor`** command (or script) that checks:
+  - Python version, platform;
+  - source root & shared shader root exist and contain `.unity3d` files;
+  - AssetStudio exe exists & `-h`? (or report resolved path + sha/identity), dotnet root has `dotnet.exe`/`dotnet` and runtime version >= 10, Blender exe exists & version;
+  - templates resources present (`CharacterPrototypeController.cs`, registry), config schema validity if `--config` given;
+  - output human-readable table + optional `--json`.
+- Improve top-level error handling: missing config/tool/source must never emit a raw traceback; unsupported platform/import errors become clean errors with exit codes matching docs (2 for usage/config).
+- Provide optional `scripts\setup_windows.ps1` (download AssetStudioModCLI v0.20.0 portable, verify SHA-256, optional Blender link, create venv, install package) or at least copy-paste commands. Keep network optional and non-destructive; never write inside user's existing tools without `-Force`.
+
+---
+
+### P1-3 — Windows subprocess hygiene & file semantics
+
+**Files:** `src/character_pipeline/util.py`, `src/character_pipeline/fingerprint.py`, tests `test_p2_1_hygiene.py`.
+
+**Requirements:**
+- Timeout kill must terminate the entire process tree on Windows:
+  - Option A: create process with Windows Job Object (`CREATE_SUSPENDED` + `AssignProcessToJobObject` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) — requires ctypes/pywin32? stdlib `ctypes` only.
+  - Option B: simpler: on timeout run `taskkill /PID <pid> /T /F` (via `subprocess.run` with short timeout, no window), then `proc.kill()`/`wait()`, ensure spool files are closed and removed (may need brief retry until handles released).
+  - Ensure `run_command` always closes/removes spool temps in `finally` even on timeout; on Windows deletion may fail while grandchildren hold handles — with proper job/taskkill this is fixed.
+- `write_bytes_atomic`: add bounded retry with short backoff for `PermissionError` / `OSError` winerror 5/32 on `os.replace` (Windows sharing violations), while keeping unique temp names, same-dir rename, cleanup on failure, and no change to POSIX behavior.
+- Strip ANSI escape sequences from AssetStudio output before warning extraction/log summaries (or set env `NO_COLOR=1`/`TERM=dumb` for AssetStudio if it honors it; strip regex `\x1b\[[0-9;]*[A-Za-z]`). Cap/collapse `\r` progress output so one `[Error]` line does not carry the entire progress stream.
+- Keep `subprocess.Popen(start_new_session=(os.name=='posix'))`; for POSIX unchanged.
+- Ensure `run_command` returns bounded tails and full log on spawn error/timeout as currently documented.
+
+**Acceptance tests:**
+- Windows timeout test: child + grandchild both gone within deadline; only expected log file remains in log directory; `TIMED_OUT: true`, `EXIT_CODE: TIMEOUT` in log.
+- Concurrent `write_json` test passes on Windows or is explicitly skipped with documented reason if Windows sharing semantics are accepted (prefer retry fix so it passes).
+- `test_png_and_file_hash` test fix (close/delete handle properly) so it passes on Windows.
+- Warn-line test updated to be cross-platform (`os.getsid` guarded on Windows or test adapted) and passes.
+
+---
+
+### P2-1 — Test suite portability and CI
+
+**Files:** `tests/**`, `.github/workflows/ci.yml` (new), optional `tests/README.md`.
+
+**Requirements:**
+- Replace hardcoded `ROOT = Path(__file__).resolve().parents[3]` + `ROOT / 'tools/character_pipeline/...'` with package-relative resolution (`util.pipeline_source_dir()`, `templates_root()`, `Path(__file__).resolve().parents[1]` for tests dir). Tests must work both when repo is standalone and when nested at `<repo>/tools/character_pipeline`.
+- Replace `dir='/tmp/opencode'` with `tempfile.gettempdir()` / `TEMP`-aware helper. If a test needs a deterministic base, create per-test subdir under system temp.
+- Replace POSIX-only assumptions:
+  - wrapper execution tests: use `sys.executable -m character_pipeline` or `character_pipeline` console script built for platform; if testing bash wrapper, skip on Windows;
+  - fake executables on PATH: create `.exe`? For `shutil.which` test on Windows use `fake-assetstudio.cmd`/`PATHEXT` or mock; document;
+  - tests invoking `os.getsid`, `kill -9`, shell scripts: guard with `@unittest.skipIf(os.name == 'nt', ...)` or implement Windows variant;
+  - path assertions: use `Path(...)`/`os.path.normpath` instead of comparing raw `\` vs `/` strings; snapshot JSON assertions should parse JSON and compare path values rather than substring match on escaped backslashes.
+- Fixture/data policy:
+  - Either commit minimal fixtures needed for CI (small configs/fixtures/research JSON; no large binaries), or mark fixture-dependent suites with `@unittest.skipUnless(FIXTURES.is_dir(), ...)` consistently so missing data skips cleanly instead of failing/errors. Do not hide failures inside skipped suites silently — print skip summary.
+  - `tests/fixtures` currently absent from repo; add a `tests/fixtures/README.md` explaining how to populate, and ensure unit tests that don't need real game data run green from a fresh clone.
+- Add GitHub Actions matrix: `ubuntu-latest` (Python 3.11/3.12) + `windows-latest` (Python 3.12/3.15 or available stable), run `unittest discover` with fixture-independent tests; ensure at least hermetic tests pass on Windows.
+- Add Windows-specific tests for lock backend, defaults override, BOM/JSON parsing, doctor output, ANSI stripping.
+
+---
+
+### P2-2 — docs/scripts cleanup
+
+- Fix README layout to match actual repo snapshot (standalone checkout vs `<repo>/tools/character_pipeline`); document `pip install .` and console script on Windows.
+- Update docs that mention non-existent files (`configs/...`, `templates/` symlinks) or provide those files.
+- Ensure `scripts/validate_workspace.py` works on Windows after P0-1 (already imports `shared_project`); add smoke test that runs it with `sys.executable`.
+
+---
+
+## 2. Ready-to-use Windows configs and commands
+
+### 2.1 Recommended directory layout (example)
+
+```text
+<repo>\
+  characterpipeline\                 # or clone as <repo>\tools\character_pipeline
+  tools\
+    AssetStudioModCli\
+      AssetStudioModCLI.exe
+      ... (all files from AssetStudioModCLI_net10_portable.zip)
+    blender-5.3.1-windows-x64\
+      blender.exe
+  models\
+    <Character>\
+      <Costume>\
+        3d_chara_body_<costume>.unity3d
+        3d_chara_head_<char>_<costume>.unity3d
+        ... (exact 11-bundle standard or 9-bundle HQ-only template)
+  shaders\
+    *.unity3d                          # 10 shared shader bundles
+  examples\windows\
+    defaults.windows.json
+  workspace\                           # generated, git-ignored
+```
+
+### 2.2 Example user defaults override (`examples/windows/defaults.windows.json`)
+
+```json
+{
+  "source": {
+    "shared_shader_root": "C:/Users/<you>/work/<repo>/shaders"
+  },
+  "tools": {
+    "python": "python",
+    "assetstudio_executable": "C:/Users/<you>/work/<repo>/tools/AssetStudioModCli/AssetStudioModCLI.exe",
+    "dotnet_root": "C:/Program Files/dotnet"
+  },
+  "blender": {
+    "primary_executable": "C:/Users/<you>/work/<repo>/tools/blender-5.3.1-windows-x64/blender.exe",
+    "secondary_executable": "C:/Users/<you>/work/<repo>/tools/blender-5.3.1-windows-x64/blender.exe"
+  }
+}
+```
+
+Notes for the implementation/docs:
+- Use forward slashes or escaped backslashes in JSON; write file as **UTF-8 without BOM**.
+- Add a repo with relative paths if the override file is stored at known place? Remember relative paths inside override resolve against the override file's directory, so relative paths must account for that:
+  ```json
+  {
+    "tools": {
+      "assetstudio_executable": "../../tools/AssetStudioModCli/AssetStudioModCLI.exe",
+      "dotnet_root": "C:/Program Files/dotnet"
+    },
+    "blender": { "primary_executable": "../../tools/blender-5.3.1-windows-x64/blender.exe" },
+    "source": { "shared_shader_root": "../../shaders" }
+  }
+  ```
+  (Only if the file lives under `<repo>/examples/windows/`; otherwise use absolute paths as above.)
+- `dotnet_root` is the directory containing `dotnet.exe` (e.g. `C:/Program Files/dotnet`), **not** the AssetStudioModCli folder. Verify with `"C:/Program Files/dotnet/dotnet.exe" --list-runtimes` → must list `Microsoft.NETCore.App 10.x`.
+- `fbx_zlib_preload` is Linux-only; on Windows leave default/unset (recommended code: omit `LD_PRELOAD` on `os.name == 'nt'`).
+- Default override lookup to add: `%APPDATA%\character_pipeline\defaults.json` (fallback when `CHARACTER_PIPELINE_DEFAULTS` and `--defaults` not set) — document exact precedence.
+
+PowerShell installation of defaults (UTF-8 no BOM):
+
+```powershell
+$dir = Join-Path $env:APPDATA 'character_pipeline'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$json = Get-Content .\examples\windows\defaults.windows.json -Raw
+[System.IO.File]::WriteAllText((Join-Path $dir 'defaults.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+```
+
+### 2.3 PowerShell quickstart from a clean Windows machine
+
+```powershell
+# 1) Prerequisites: Python 3.11+ 64-bit, .NET 10 runtime, git
+python --version
+& 'C:\Program Files\dotnet\dotnet.exe' --list-runtimes | Select-String 'Microsoft.NETCore.App 10\.'
+git clone <url> C:\work\characterpipeline
+Set-Location C:\work\characterpipeline
+# 2) Install CLI (provides character_pipeline.exe; the ./character_pipeline bash wrapper is not used on Windows)
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install .
+# 3) Put AssetStudioModCLI v0.20.0 portable into tools\AssetStudioModCli and Blender 5.3.1 into tools\blender-5.3.1-windows-x64
+#    (examples, PowerShell 7+):
+#    Invoke-WebRequest https://github.com/aelurum/AssetStudioMod/releases/download/v0.20.0/AssetStudioModCLI_net10_portable.zip -OutFile $env:TEMP\as.zip
+#    Expand-Archive $env:TEMP\as.zip -DestinationPath .\tools\AssetStudioModCli -Force
+# 4) Create examples\windows\defaults.windows.json (above), then:
+.\venv\Scripts\character_pipeline.exe --defaults .\examples\windows\defaults.windows.json doctor
+.\venv\Scripts\character_pipeline.exe --defaults .\examples\windows\defaults.windows.json discover ".\models\<Character>\<Costume>"
+```
+
+### 2.4 Typical end-to-end command sequence (Windows, once fixed)
+
+```powershell
+$cp = '.\.venv\Scripts\character_pipeline.exe'
+$def = '.\examples\windows\defaults.windows.json'
+$src = '.\models\<Character>\<Costume>'
+# Read-only checks first
+& $cp --defaults $def doctor
+& $cp --defaults $def discover $src
+# Draft a config from source bundles (writes draft + provenance report; review human_choices / human_decisions)
+& $cp --defaults $def init-config --source $src --output .\workspace\configs\draft.json --report .\workspace\configs\draft.report.json
+# After a person reviews/approves inferred bindings and forbidden tokens:
+& $cp --defaults $def plan --config .\workspace\configs\draft.json
+& $cp --defaults $def run --config .\workspace\configs\draft.json --output .\workspace\runs\<costume>\r1
+# One-step export into an existing Unity project
+& $cp --defaults $def add $src --export-to 'C:\Unity\MyProject' --dry-run
+& $cp --defaults $def add $src --export-to 'C:\Unity\MyProject' --yes
+```
+
+### 2.5 Example minimal test config (for hermetic Windows stage 01–02 smoke test)
+
+Keep in `tests` or `examples/windows/toy_config.json` (not a valid full production config; only for CI smoke testing orchestration; pass directly to `run_pipeline` dict or extend schema fixture):
+
+```json
+{
+  "run_name": "toy_01_02",
+  "character": {"name": "Toy", "slug": "toy"},
+  "costume": {"name": "Sample", "slug": "sample"},
+  "source": {
+    "source_root": "work/toy/source",
+    "shared_shader_root": "work/toy/shaders",
+    "expected_bundles": ["3d_chara_head_123_456_hq.unity3d", "3d_md_body456_hq.unity3d"],
+    "bundle_roles": {
+      "3d_chara_head_123_456_hq.unity3d": "head_geometry_animation_materials_textures_hq",
+      "3d_md_body456_hq.unity3d": "body_geometry_rig_materials_hq"
+    },
+    "expected_shared_shader_bundles": 1,
+    "expected_total_bundles": 3
+  },
+  "tools": {
+    "assetstudio_executable": "tools/AssetStudioModCli/AssetStudioModCLI.exe",
+    "dotnet_root": "C:/Program Files/dotnet",
+    "shader_template_dir": "src/character_pipeline/resources/templates/shaders",
+    "cs_template_dir": "src/character_pipeline/resources/templates/cs",
+    "unity_project_template": "src/character_pipeline/resources/templates/unity_project"
+  },
+  "blender": {"primary_executable": "tools/blender-5.3.1-windows-x64/blender.exe"}
+}
+```
+
+(In the actual codebase, prefer adding a dedicated `doctor`/smoke harness rather than shipping a partial config that could be mistaken for schema-valid.)
+
+---
+
+## 3. Suggested implementation order / PR split
+
+1. **PR-1 (P0-1):** `locking.py` Windows backend + tests; update `cli.py` import placement so unsupported platforms/import failures return clean errors.
+2. **PR-2 (P0-2):** commit/generate `CharacterPrototypeController.cs`; fix resources/templates references; verify `shared-init` → `shared-validate` → `validate_workspace.py` PASS.
+3. **PR-3 (P1-1):** Windows-aware defaults / example defaults + BOM-tolerant JSON loading + missing-tool preflight errors + docs.
+4. **PR-4 (P1-2):** `doctor` command (human + `--json`), PowerShell quickstart docs, optional `setup_windows.ps1`, `%APPDATA%` defaults lookup.
+5. **PR-5 (P1-3):** Windows process-tree kill on timeout, atomic-write retry, ANSI stripping, temp cleanup; tests.
+6. **PR-6 (P2-1/P2-2):** test path/temp/OS portability, fixture skip hygiene, Windows CI workflow, README/doc corrections.
+
+---
+
+## 4. Definition of done / verification checklist
+
+- [ ] `git status`-clean fresh clone on Windows 10/11:
+  - [ ] `python -m pip install .` succeeds and `character_pipeline.exe --version` works.
+  - [ ] `python -m unittest discover -s tests` is green (or only clearly annotated fixture/data skips; zero `fcntl`/import errors).
+  - [ ] `--defaults examples/windows/defaults.windows.json doctor` reports Python/dotnet 10/AssetStudio/Blender/templates/source all OK.
+  - [ ] `shared-init` → `shared-validate` all 9 checks PASS; `scripts/validate_workspace.py` exit 0 on clean initialized workspace.
+  - [ ] `discover`, `resume`/`--overwrite`, `plan` on valid config, `run --from 01_discovery --to 02_analysis` PASS with sample bundle; error cases show clean messages & documented exit codes (2 usage/config, 1 pipeline).
+  - [ ] Timeout test proves grandchild killed and no leftover `TemporaryFile` spools.
+  - [ ] Concurrent `write_json` test passes (or documented skip with rationale).
+- [ ] Linux test suite and behavior unchanged (CI matrix green on ubuntu + windows).
+- [ ] No new runtime dependencies beyond Python stdlib; no character-specific hardcoding; existing determinism/GUID goldens unchanged.
+- [ ] Windows docs include AssetStudioModCLI v0.20.0 download, .NET 10 runtime requirement, `dotnet_root` semantics, `pip install .` console script, and UTF-8 (no BOM) / `--defaults` example.
+
+---
+
+## 5. References for the agent
+
+- Original report with full logs/evidence: `C:\Users\%USER%\Desktop\New folder\REPORT.md`
+- Test logs: `%TEMP%\cp_tests.log`, `%TEMP%\cp_tests_layout.log`, `%TEMP%\cp_tests_patched.log`
+- Key files: `src/character_pipeline/locking.py`, `src/character_pipeline/util.py`, `src/character_pipeline/config.py`, `src/character_pipeline/fingerprint.py`, `src/character_pipeline/shared_candidate.py`, `src/character_pipeline/shared_validation.py`, `src/character_pipeline/resources/defaults.json`, `src/character_pipeline/resources/templates/`, `tests/test_p2_1_hygiene.py`, `tests/test_locking.py`, `tests/test_p2_9_packaging_strictness.py`, `tests/test_p3_4_self_contained.py`.
+- Scratch working examples from this investigation: `work\patched-layout\tools\character_pipeline\src\character_pipeline\locking.py` (Windows lock shim), `work\run\defaults-win.json`, `work\run\draft4.report.json`, `work\toy\run_toy\stages\02_analysis\analysis.json`.
+
+---
+
+# Character Pipeline — Windows Agent Handoff: Bugs & UX Improvements
+
+> **Planning note:** `tests/fixtures/` game-derived data and local runtime configs/shaders/blenders are intentionally not committed in this repository (only `tests/fixtures/README.md` is tracked). Fixture-missing skips and local-tool path failures in the report below are therefore expected on a bare checkout unless fixture/tool data is restored; focus implementation work on the reproducible code/test bugs (BUG-1 through BUG-5, BUG-7 through BUG-9) and UX items.
+
+**For:** the next coding agent working on `character_pipeline`  
+**Repo state:** standalone checkout at `C:\Users\%USER%\Desktop\New folder\characterpipeline`, branch `HEAD` = `0a1c078` ("[win] First Attempt to Support Windows")  
+**Environment:** Windows 10 (AMD64), Python 3.15.3, .NET 10.0.16, after a full `scripts\setup_windows.ps1` run (`.venv` + `tools\AssetStudioModCli` + `%APPDATA%\character_pipeline\defaults.json` exist; Blender, `shaders/` still missing)  
+**Companion report:** `characterpipeline-run-report.md` (raw run results)
+
+Baseline gates right now:
+
+- `python -B scripts/run_tests.py` → `Ran 260 tests ... FAILED (failures=3, errors=4, skipped=90)`
+- `.venv\Scripts\character_pipeline.exe doctor` (AppData defaults) → exit 1, only `shared_shader_root` and `blender` fail
+- `.venv\Scripts\character_pipeline.exe --defaults .\examples\windows\defaults.windows.json doctor` → exit 1, `shared_shader_root`, `assetstudio`, `blender` all fail (wrong paths, see BUG-5)
+
+---
+
+## Part A — Bugs (verified)
+
+### BUG-1 (High) — Windows lock file hides its own metadata / loses holder diagnostics
+
+- **Where:** `src/character_pipeline/locking.py` — `_ensure_lock_byte` (69–73), `_try_acquire_lock` (76–86), metadata write (143–150), `_read_holder` (49–54)
+- **Failing tests:**
+  - `test_locking.ProjectLockTests.test_windows_msvcrt_lock_backend_is_selected_and_metadata_persists`
+  - `test_locking.ProjectLockTests.test_lock_file_metadata_is_valid_json_and_persists`
+- **Actual:** `msvcrt.locking(fd, LK_NBLCK, 1)` locks byte 0, then the JSON metadata is written starting at byte 0. On Windows a locked byte range cannot be read by *any* process, including the holder, so `lock_path.read_text()` raises `PermissionError: [Errno 13]` and every test that inspects the lock file while held errors.
+- **Second effect (diagnostics):** from another process, `_read_holder` swallows the `PermissionError` and returns `None`; the busy error loses `pid/host/operation`.
+- **Evidence (isolated repro):**
+
+  ```text
+  same-process read FAILED: PermissionError [Errno 13] Permission denied
+  child rc: 7
+  MSG: project busy: ...\proj is locked by another character_pipeline process; close the other operation and retry.
+  HOLDER: None
+  after release, read: {"acquired_at": "...", "host": ...   # readable again after release
+  ```
+
+- **Note:** mutual exclusion itself works (child was refused with exit 7).
+- **Fix direction:** lock a byte outside the metadata region (e.g. `os.lseek(fd, 4096, ...)` before `msvcrt.locking`, or a separately named `.lck` file) so metadata bytes stay readable; or use `LockFileEx` on a reserved range. Keep `_ensure_lock_byte` only for the locked offset. Add a Windows test that reads metadata while the lock is held and asserts the holder details appear in the conflicting process's error.
+
+### BUG-2 (High, Windows) — `promote_source_snapshot` fails to rewrite Windows paths inside JSON reports
+
+- **Where:** `src/character_pipeline/shared_work_cache.py` — `promote_source_snapshot` (121–135)
+- **Failing test:** `test_source_snapshot.SourceSnapshotTests.test_promote_source_snapshot_moves_contents_rewrites_paths_and_replaces_old_cache`
+- **Actual:** `text.replace(old_prefix, new_prefix)` matches the plain `.log` file, but JSON-encoded paths contain doubled backslashes (`C:\\Users\\...`), so `extract_character.json` still contains the deleted staging path after promotion.
+- **Fix direction:** replace both raw and JSON-escaped forms, e.g. `old_prefix` + `json.dumps(old_prefix)[1:-1]` (and same for new), or parse `.json` files and rewrite string values. Add an assertion that no escaped occurrence remains.
+
+### BUG-3 (Medium, Windows) — `write_json` / `write_bytes_atomic` fails under concurrent readers/writers
+
+- **Where:** `src/character_pipeline/util.py` — `ATOMIC_REPLACE_ATTEMPTS = 8`, `ATOMIC_REPLACE_BACKOFF_SECONDS = 0.02`, `write_bytes_atomic` (326–356)
+- **Failing test:** `test_p2_1_hygiene.AtomicJsonTests.test_concurrent_write_json_never_corrupts_and_leaves_no_tmp_files`
+- **Actual:** on Windows `os.replace` over a file another thread has open raises `PermissionError` (`winerror` 5/32); the reader also intermittently gets `PermissionError`. Retrying 8 times (~0.56 s total) is exhausted under continuous contention. No `.tmp` leftovers, final JSON valid.
+- **Isolated repro counts:** `Counter({('reader', 'PermissionError', None): 106, ('writer', 'PermissionError', 5): 4})`
+- **Fix direction:** decide the contract. Options: (a) longer/adaptive retry budget and jitter, (b) document that Windows readers must retry, add `read_json` retry helper and use it in callers, (c) make the test platform-aware (fewer threads / tolerant reader retry). At minimum the test must not fail on Windows CI.
+
+### BUG-4 (Medium, test regression from Windows commit) — Newly added preflight breaks two POSIX-hardcoded extraction tests
+
+- **Where:** `src/character_pipeline/config_generator.py` (preflight call at 46–48, added in `0a1c078`)
+- **Failing tests (ERROR):**
+  - `test_source_snapshot.SourceSnapshotTests.test_stage_cache_extraction_uses_single_inspect_extract_and_canonical_paths` (`tests/test_source_snapshot.py:69`)
+  - `test_temp_placement.TempPlacementTests.test_init_prepare_extraction_selection_uses_work_dir` (`tests/test_temp_placement.py:97`)
+- **Actual:** tests pass `tools = {'assetstudio_executable': sys.executable, 'dotnet_root': '/usr/lib/dotnet'}`. On Windows the new preflight resolves that to `C:\usr\lib\dotnet` and raises `ConfigValidationError: dotnet_root is missing the dotnet executable ... expected C:\usr\lib\dotnet\dotnet.exe`.
+- **Fix direction:** in both tests create a temp `dotnet_root` with a dummy `dotnet.exe` (on Windows) / `dotnet` (POSIX) file, and a dummy existing AssetStudio file; or construct paths with `Path(td)`. The preflight itself is behaving as intended.
+
+### BUG-5 (Medium, UX/bug) — Setup script's printed "Next" command fails in a standalone checkout
+
+- **Where:** `scripts/setup_windows.ps1` line 110; `examples/windows/defaults.windows.json`
+- **Actual:** after a successful setup, the script prints:
+  `.\.venv\Scripts\character_pipeline.exe --defaults .\examples\windows\defaults.windows.json doctor`
+  That override uses `../../../AssetStudioModCli/...`, `../../../blender-5.3.1-windows-x64/blender.exe`, `../../../../shaders` — designed for the historical `<repo>/tools/character_pipeline` layout. In this standalone checkout they resolve to `C:\Users\%USER%\Desktop\New folder\AssetStudioModCli`, `C:\Users\%USER%\Desktop\shaders`, etc. Result: doctor still reports `assetstudio: missing` even though the script just installed it (and it overrides the correct paths the script wrote to `%APPDATA%`).
+- **Verified:** running without `--defaults` finds AssetStudio (`[OK] assetstudio: ...\characterpipeline\tools\AssetStudioModCli\AssetStudioModCLI.exe`); running with the example override fails.
+- **Fix direction:** make the printed next-step command layout-aware: print `--defaults` only when the pipeline directory is under `<repo>/tools/`; otherwise print `.\.venv\Scripts\character_pipeline.exe doctor` (AppData defaults). Alternatively compute the example override paths relative to the checkout or generate a repo-local override during setup.
+
+### BUG-7 (Low, test hygiene) — Running the test suite pollutes the repo with untracked `workspace/`
+
+- **Where:** `tests/test_temp_placement.py` (backup tests using `p1_backup_*` prefixes) and `tests/test_locking.py` (creates `workspace/cache/c_test`)
+- **Actual:** after `scripts/run_tests.py`, `git status --short` shows `?? workspace/` containing `workspace/locks/*.lock` (metadata `operation: add-export`, target temp `p1_backup_*`) and `workspace/cache/c_test`. Reproduced during this session and cleaned up manually.
+- **Fix direction:** pass an explicit temp `workspace=td/'ws'` in those tests/helpers, or make the test bootstrap set `CHARACTER_PIPELINE_WORKSPACE` to a temp dir. Optionally add `/workspace/` to `.gitignore` as a belt-and-braces measure (but tests should still isolate).
+
+### BUG-8 (Low, repo hygiene) — `scripts\setup_windows.ps1` leaves `tools/` untracked (60 MB)
+
+- **Where:** `.gitignore` (only `.venv` is ignored; `tools/` and `workspace/` are not)
+- **Actual:** after setup, `git status --short` → `?? tools/` (60.2 MB of downloaded binaries).
+- **Fix direction:** add `tools/` and `/workspace/` to `.gitignore` (or add the setup-created `tools/AssetStudioModCli/` and `tools/blender-*/` entries).
+
+### BUG-9 (Low, secondary) — `add` prints the same failure twice
+
+- **Where:** `src/character_pipeline/cli.py:223-228` (and 229–232) prints a JSON payload to **stdout** and `add failed: <msg>` to **stderr** for the same exception.
+- **Observed:** `add <missing> --dry-run` → pretty JSON with `"status": "FAILED"` then `add failed: source directory does not exist...`; exit 1. For scripts that capture stdout, stdout is suddenly JSON-on-error while `discover/plan/run` print plain-text-only errors. See UX-3.
+
+---
+
+## Part B — UX improvements (suggested, grounded in observed runs)
+
+### UX-1 — `doctor` should tell the user *what to do next*, not just `[FAIL]`
+
+Current output is accurate but terminal-dead-end:
+
+```text
+[FAIL] shared_shader_root: missing directory: ...\characterpipeline\shaders
+[FAIL] blender: missing: ...\characterpipeline\tools\blender-5.3.1-windows-x64\blender.exe
+Status: FAILED
+```
+
+Suggestions:
+
+- Append a one-line hint per failed check (e.g. `blender`: "download Blender 5.3.1 Windows x64 and place blender.exe at <path>, or set blender.primary_executable in your defaults override"; `shared_shader_root`: "place shared shader .unity3d bundles under <path> or set source.shared_shader_root").
+- Print the **defaults source** in the human table (`defaults` already shows it, good) and a footer noting that `--defaults PATH` overrides `%APPDATA%` and the environment variable (the `--defaults` example mismatch burned a full step here).
+- Consider a `--fix-hint`/`--verbose` vs default concise mode; keep `--json` unchanged for machines.
+- Check AssetStudio is *runnable* (e.g. invoke its `--help`/startup like Blender's `--version` check) instead of only `is_file()`. Right now a present-but-broken exe passes `doctor`.
+- `source_root` shows `[SKIP] not configured (pass --config or --source)` — fine, but make it a warning in yellow when the rest passes so users know the doctor was partial.
+
+### UX-2 — `--defaults` placement and layout footguns
+
+- `--defaults` is a global option and must appear **before** the subcommand: `character_pipeline doctor --defaults x.json` → argparse error `unrecognized arguments: --defaults`. README always shows it before, but many users type it after. Add `--defaults` as a parent option on subparsers too (or print a clearer error hint).
+- `examples/windows/defaults.windows.json` assumes the historical `<repo>/tools/character_pipeline` depth. README even says layout can be standalone, but the example is then wrong. Options: detect depth in `setup_windows.ps1`, or ship two examples (`defaults.repo.json` / `defaults.standalone.json`), or drop the relative example in favor of the generated `%APPDATA%` file and say so at the top of the Windows quickstart.
+
+### UX-3 — Consistent machine-readable errors and exit codes
+
+Observed inconsistencies on Windows:
+
+| Command | Missing input | Output | Exit |
+|---|---|---|---|
+| `discover <missing dir>` | source missing | plain-text stderr | 2 |
+| `plan --config <missing>` | config missing | plain-text stderr | 2 |
+| `run --config <missing>` | config missing | plain-text stderr | 2 |
+| `init-config --source <missing>` | source missing | plain-text stderr | 1 |
+| `add <missing>` | source missing | JSON on stdout + text on stderr | 1 |
+| `shared-validate --workspace <uninit>` | project not initialized | plain-text stderr | 1 |
+
+Suggestions:
+
+- Add a global `--json-errors` (or `--output-format json`) that routes all failures to a single `{"status":"FAILED","error":...,"code":...}` object on stdout and keeps stderr quiet, and make `add`'s JSON-only-on-error behavior opt-in via that flag.
+- Normalize "path does not exist" to one exit code across commands (either 2 everywhere, or document the `InitConfigError`/`M15Error` → 1 split in `--help`/docs).
+- `add` on missing source returns `"blockers": []` alongside `"status": "FAILED"` — consider putting the error in `blockers` or omitting the empty key.
+
+### UX-4 — Windows onboarding script ergonomics
+
+- Direct `& .\scripts\setup_windows.ps1` is blocked by default PowerShell execution policy. Document the invocation (`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1`) in the Windows quickstart and in the script's comment header. (The README never mentions the script at all in the quickstart section.)
+- The script doesn't fetch Blender and only prints a notice. Either accept a `-BlenderZip`/URL parameter to download/extract a pinned Blender 5.3.1, or make the "not found" message name the exact expected path and environment variable (`blender.primary_executable`) plus the `-BlenderExe` parameter that already exists.
+- The script's summary should end with what is still missing (Blender/shaders/models) rather than only the next command, and the next command should be the working one (BUG-5).
+- `%APPDATA%\character_pipeline\defaults.json` is written as pretty UTF-8 no BOM — good; keep it. Mention in output that re-running without `-Force` keeps existing defaults.
+
+### UX-5 — Docs / layout clarity for standalone checkouts
+
+- README's layout block and almost all command examples use `tools/character_pipeline/...` paths and `PYTHONPATH=tools/character_pipeline/src`, while this checkout *is* the pipeline directory. There is a paragraph explaining this, but the Quick start and Windows quickstart still assume the historical repo layout. Add a short "Standalone / pipeline-root checkout" block with the two commands actually used here: `PYTHONPATH=src python -m character_pipeline ...` and `.\.venv\Scripts\character_pipeline.exe ...`.
+- `run_tests.py` skip summary is good, but the dominant reason `fixture data missing (...; only the README is committed)` is confusing when the README is absent. Once the README exists, also state how to install fixtures. Consider printing pass/fail/skip totals per top-level category, and adding a `--quiet-skips` mode.
+
+### UX-6 — `run_tests.py` / CI confidence on Windows
+
+- Add a short note in `tests/README.md` that the suite must leave `git status` clean, and enforce it (BUG-7).
+- Windows CI should run the full suite with fixtures *and* without fixtures; currently 35% of tests skip locally, so a green run can hide most pipeline coverage.
+- Mark the two `/usr/lib/dotnet` tests as POSIX-only or make them platform-neutral (BUG-4) rather than letting the new preflight fail them.
+
+### UX-7 — Minor CLI polish
+
+- `--workspace` help text differs across subcommands (`run` describes the env var and default, most others just say "workspace root"). Factor the common description.
+- `doctor` has no `--workspace` (it doesn't need one) but users may expect it; fine, though the help could say "read-only, does not touch workspace".
+- JSON outputs are sorted and consistent — good. Keep that; when adding `--json-errors`, reuse the same schema conventions (`schema_version`, `status`, `error`).
+- `init-config --shared-shader-root` default in help says `<repo>/shaders`, but after setup the real default comes from the defaults override / AppData. Align the help text with the defaults precedence.
+
+---
+
+## Part C — Suggested order of work (small → big)
+
+1. **BUG-2** (`promote_source_snapshot` escaped-path rewrite) — small, self-contained, fixes a data-correctness bug on Windows.
+2. **BUG-4** (make the two tests platform-neutral)
+3. **BUG-1** (lock byte offset / metadata readability) — localized in `locking.py`, fixes 2 errors and restores useful `project busy` diagnostics.
+4. **BUG-7 / BUG-8** (test workspace isolation + `.gitignore` for `tools/`, `/workspace/`) — keeps repo clean.
+5. **BUG-3** (decide `write_json` concurrency contract on Windows; retry/read helper or platform-aware test).
+6. **BUG-5 + UX-2/UX-4** (layout-aware setup next step, `--defaults` placement/help, execution-policy and Blender guidance).
+7. **UX-3** (`--json-errors` and exit-code consistency) and **UX-1** (doctor remediation hints + real AssetStudio launch check).
+8. **UX-5/UX-6** (standalone-checkout docs, tests README/clean-tree note).
+
+Acceptance target for the next pass: `scripts/run_tests.py` reports 0 failures / 0 errors on Windows (with and without fixtures), `git status` stays clean after the suite, and `setup_windows.ps1`'s printed next command works in both `tools/character_pipeline` and standalone layouts.
+
+---
+
+## Appendix — exact failing tests at handoff
+
+```text
+ERROR test_locking.ProjectLockTests.test_lock_file_metadata_is_valid_json_and_persists
+ERROR test_locking.ProjectLockTests.test_windows_msvcrt_lock_backend_is_selected_and_metadata_persists
+ERROR test_source_snapshot.SourceSnapshotTests.test_stage_cache_extraction_uses_single_inspect_extract_and_canonical_paths
+ERROR test_temp_placement.TempPlacementTests.test_init_prepare_extraction_selection_uses_work_dir
+FAIL  test_p2_1_hygiene.AtomicJsonTests.test_concurrent_write_json_never_corrupts_and_leaves_no_tmp_files
+FAIL  test_p2_portability.ValidateWorkspaceScriptSmokeTests.test_fixture_readme_is_present
+FAIL  test_source_snapshot.SourceSnapshotTests.test_promote_source_snapshot_moves_contents_rewrites_paths_and_replaces_old_cache
+```
