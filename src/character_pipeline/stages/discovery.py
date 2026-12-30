@@ -56,6 +56,22 @@ def run(ctx) -> dict:
             n = cfg['source']['expected_shared_shader_bundles']
             if src_disc['bundle_count'] != n:
                 raise ValueError(f"shared shader bundle count {src_disc['bundle_count']} != expected {n}")
+        if key == 'shaders' and not expected and cfg['source']['expected_shared_shader_bundles'] == 0:
+            # No shared shader .unity3d bundles configured (self-contained/legacy optional input).
+            (sd / 'extracted' / 'shaders').mkdir(parents=True, exist_ok=True)
+            reports['shaders'] = {
+                'inspect_summary': None,
+                'extract_summary': None,
+                'inspect_report': None,
+                'extract_report': None,
+                'source_path': root.relative_to(ROOT).as_posix() if root.is_relative_to(ROOT) else str(root),
+                'bundle_count': 0,
+                'ignored_bundle_count': 0,
+                'ignored_files': src_disc['ignored_files'],
+                'ignored_file_details': src_disc['ignored_file_details'],
+            }
+            extracted['shaders'] = sd / 'extracted' / 'shaders'
+            continue
         if candidate_profile and key == 'shaders':
             # Candidate work caches only need character bundles for stages 03-05.
             # Keep the directory-listed shader bundle count and file inventory in

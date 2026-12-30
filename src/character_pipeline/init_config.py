@@ -109,9 +109,10 @@ def init_config(source, output=None, *, report=None, work_dir=None, shared_shade
         shared_root = resolve_user_path(shared_shader_root)
     if not shared_root.is_dir():
         _fail(f'shared shader root does not exist or is not a directory: {shared_root}')
+    # Shared shader .unity3d bundles are optional legacy/research inputs: the
+    # neutral shader templates come from packaged resources, while shared shader
+    # roots are only inventoried/dumped when present. Zero bundles is valid.
     shared_bundles = sorted(shared_root.rglob('*.unity3d'))
-    if not shared_bundles:
-        _fail(f'no shared shader bundles found under {_rel(shared_root)}')
     tools = copy.deepcopy(defaults['tools'])
     work_info = None
     tmp_obj = None

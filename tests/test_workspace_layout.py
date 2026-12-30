@@ -286,6 +286,49 @@ class CandidateWorkProfileTests(unittest.TestCase):
             self.assertEqual(an['skipped_groups'], ['shaders'])
             self.assertEqual(an['work_profile'], WORK_PROFILE_CANDIDATE_ASSETS)
 
+    def test_discovery_skips_zero_shared_shader_bundles_group(self):
+        with tempfile.TemporaryDirectory(prefix='zero_shaders_') as td:
+            td = Path(td)
+            char_root = td / 'char_src'; char_root.mkdir()
+            (char_root / 'c_bundle.unity3d').write_bytes(b'char bundle payload')
+            shader_root = td / 'shader_src'; shader_root.mkdir()
+            cfg = {
+                'run_name': 'zero_shader_test', '_path': 'zero_shader_test.json',
+                'source': {
+                    'source_root': str(char_root), 'shared_shader_root': str(shader_root),
+                    'expected_bundles': ['c_bundle.unity3d'],
+                    'expected_shared_shader_bundles': 0,
+                    'expected_total_bundles': 1,
+                    'bundle_roles': {'c_bundle.unity3d': 'test_role'},
+                },
+            }
+            cache_dir = td / 'cache'; run_dir = td / 'runs'
+            ctx = StageContext(cfg, run_dir, cache_dir)
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                mode = cmd[3]
+                jpath = Path(cmd[cmd.index('--json') + 1])
+                if mode == 'inspect':
+                    jpath.write_text(json.dumps({'summary': {'all_passed': True}}))
+                else:
+                    outdir = Path(cmd[cmd.index('--output') + 1])
+                    outdir.mkdir(parents=True, exist_ok=True)
+                    (outdir / 'c_bundle.unity3d').write_bytes(b'extracted')
+                    jpath.write_text(json.dumps({'summary': {'all_passed': True}}))
+                return {'exit_code': 0, 'stdout': '', 'stderr': ''}
+
+            with mock.patch.object(discovery_stage, 'run_command', side_effect=fake_run):
+                res = discovery_stage.run(ctx)
+            self.assertEqual(res['status'], 'PASSED')
+            self.assertEqual(res['bundle_counts'], {'character': 1, 'shaders': 0, 'total': 1})
+            self.assertEqual(res['reports']['shaders']['bundle_count'], 0)
+            self.assertIsNone(res['reports']['shaders']['inspect_summary'])
+            self.assertTrue((cache_dir / 'stages/01_discovery/extracted/shaders').is_dir())
+            # Only the character bundle is inspected/extracted.
+            self.assertEqual(len(calls), 2)
+
     def test_full_profile_still_extracts_and_dumps_shared_shaders(self):
         with tempfile.TemporaryDirectory(prefix='full_stages_') as td:
             td = Path(td)

@@ -135,8 +135,8 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
                             ignored_evidence=ignored_evidence)
     expected_bundles = sorted(bundle_roles)
     shared_count = int(shared_shader_count)
-    if shared_count <= 0:
-        _fail(f'no shared shader .unity3d bundles found under {_rel(shared_shader_dir)}')
+    if shared_count < 0:
+        _fail(f'invalid shared shader bundle count {shared_count} for {_rel(shared_shader_dir)}')
     prov.add_source('shared_shader_root', extra={'path': _rel(shared_shader_dir), 'bundle_count': shared_count})
     prov.record('/source/shared_shader_root', _rel(shared_shader_dir), 'human_choice',
                 method='CLI --shared-shader-root/default convention', sources=['shared_shader_root'], requires_review=True)

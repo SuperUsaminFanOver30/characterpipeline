@@ -323,6 +323,25 @@ class InitConfigDerivationTests(unittest.TestCase):
             self.assertEqual(loaded['unity']['target_version'], '2022.3.22f1')
             self.assertEqual(loaded['blender']['preview_resolution'], 512)
 
+    def test_shared_shader_bundles_are_optional_zero_count(self):
+        with tempfile.TemporaryDirectory(prefix='p_init_noshader_') as td:
+            empty_shared = Path(td) / 'no_shaders'
+            empty_shared.mkdir()
+            draft, report = derive_draft_from_dumps(
+                source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+                shared_shader_dir=empty_shared, shared_shader_count=0,
+                bundle_hashes=self.hashes)
+            self.assertEqual(draft['source']['expected_shared_shader_bundles'], 0)
+            self.assertEqual(report['effective_config']['source']['expected_shared_shader_bundles'], 0)
+            self.assertEqual(report['effective_config']['source']['expected_total_bundles'],
+                             len(draft['source']['bundle_roles']))
+            config_mod.validate_config(report['effective_config'])
+            ver = verify_draft_independent(
+                report['effective_config'], source_abs=self.source,
+                extracted_root=self.extracted, dumps_root=self.dumps,
+                shared_shader_dir=empty_shared)
+            self.assertEqual(ver['status'], 'PASSED')
+
     def test_ambiguous_bundle_fixture_fails_before_guessing(self):
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / 'Character' / 'Costume'
