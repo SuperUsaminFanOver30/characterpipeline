@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, make_fake_tool_paths)
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
@@ -94,7 +94,7 @@ class TempPlacementTests(unittest.TestCase):
                 (outdir / 'keep.unity3d').write_bytes(b'extracted')
                 return {'exit_code': 0, 'stdout': '', 'stderr': ''}
 
-            tools = {'assetstudio_executable': sys.executable, 'dotnet_root': '/usr/lib/dotnet'}
+            tools = make_fake_tool_paths(td / 'fake_tools')
             with mock.patch.object(CG, 'run_command', side_effect=fake_run_command):
                 CG._prepare_extraction_and_dumps(source_abs, work_dir, shared, tools)
 
@@ -174,7 +174,8 @@ class TempPlacementTests(unittest.TestCase):
             target=target, cfg={'source': {}}, shared_id='c_test', variants=variants, profile='standard',
             source_path=td, config_path=td / 'cfg.json', reused=True, decisions={}, approvals=[],
             warnings=[], pipeline_info={'pipeline': 'built-in'}, preflight={},
-            overwrite=True, approve_shader_upgrade=False, work_dir=td / 'work', run_id='r1',
+            overwrite=True, approve_shader_upgrade=False, work_dir=td / 'work',
+            workspace=td / 'ws', run_id='r1',
         )
 
     def test_export_backup_same_fs_as_target_and_cleaned_on_success_and_rollback(self):

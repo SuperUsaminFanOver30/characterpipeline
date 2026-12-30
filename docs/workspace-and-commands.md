@@ -73,7 +73,7 @@ PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline init-confi
 
 ## Exit codes, outputs, and resume
 
-Exit codes: `0` success/requested range passed, `1` pipeline/validation failure (`PipelineError` family, `SourceAnalysisError`/`InitConfigError`, `ToolExecutionError`, `PipelineStageError`, `ValidationFailedError`, `M15Error`, `SharedProjectError`), `2` CLI/config/usage error (`CliUsageError`, `ConfigValidationError`).
+Exit codes: `0` success/requested range passed, `1` pipeline/validation failure (`PipelineError` family, `SourceAnalysisError`/`InitConfigError`, `ToolExecutionError`, `PipelineStageError`, `ValidationFailedError`, `M15Error`, `SharedProjectError`, including missing source/project paths reported by `init-config`, `add`, and `shared-*`), `2` CLI/config/usage error (`CliUsageError`, `ConfigValidationError`, including missing paths reported by `discover`/`plan`/`run`). Global options `--defaults PATH` and `--json-errors` may appear before or after the subcommand. With `--json-errors`, command failures print one schema-versioned JSON error object (`status`, `command`, `error`, `code`, `exit_code`, optional `blockers`/`details`) on stdout and keep stderr quiet; `add` no longer prints duplicate text+JSON errors without that flag.
 
 Existing non-empty output is refused unless `--overwrite` or `--resume`. `--resume` skips only `PASSED` stages and only when configuration, source-bundle and tool/code hashes match; otherwise it refuses and requires `--overwrite`. Stage outputs are written under `<output>/stages/<stage-id>/`; logs under `<output>/logs/`; generated project under `<output>/unity_project/`; deterministic manifest at `<output>/run_manifest.json`.
 

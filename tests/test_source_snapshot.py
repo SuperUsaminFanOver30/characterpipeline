@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, make_fake_tool_paths)
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
@@ -65,10 +65,10 @@ class SourceSnapshotTests(unittest.TestCase):
                     Path(log_path).write_text('log\n')
                 return {'exit_code': 0, 'stdout': '', 'stderr': ''}
 
+            tools = make_fake_tool_paths(td / 'fake_tools')
             with mock.patch.object(CG, 'run_command', side_effect=fake_run_command):
                 extracted, dumps = CG._prepare_extraction_and_dumps(
-                    source_abs, work, shared,
-                    {'assetstudio_executable': sys.executable, 'dotnet_root': '/usr/lib/dotnet'},
+                    source_abs, work, shared, tools,
                     bundle_names=['b1.unity3d'], layout=CG.WORK_LAYOUT_STAGE_CACHE)
 
             self.assertEqual(extracted, work / 'stages/01_discovery/extracted/character')
@@ -148,6 +148,19 @@ class SourceSnapshotTests(unittest.TestCase):
             self.assertFalse((stage02 / 'dumps/shaders').exists())
             marker_data = json.loads((work / 'stages_cache.json').read_text())
             self.assertEqual(marker_data['cache_key'], SP._work_cache_key(cfg))
+
+    def test_promote_source_snapshot_rewrites_raw_and_json_escaped_windows_paths(self):
+        from character_pipeline.shared_work_cache import _rewrite_embedded_paths
+        old = r'C:\Users\Test\Desktop\staging\init_work'
+        new = r'C:\Users\Test\Desktop\final_work'
+        report = json.dumps({'results': [{'output_path': old + r'\stages\01_discovery\x.unity3d'}]})
+        rewritten = _rewrite_embedded_paths(report, old, new)
+        self.assertNotIn(json.dumps(old)[1:-1], rewritten)
+        self.assertEqual(json.loads(rewritten)['results'][0]['output_path'],
+                         new + r'\stages\01_discovery\x.unity3d')
+        log = f'COMMAND: inspect {old}/stages\n'
+        self.assertEqual(_rewrite_embedded_paths(log, old, new),
+                         f'COMMAND: inspect {new}/stages\n')
 
     def test_promote_source_snapshot_moves_contents_rewrites_paths_and_replaces_old_cache(self):
         with tempfile.TemporaryDirectory(prefix='p13_promote_') as td:

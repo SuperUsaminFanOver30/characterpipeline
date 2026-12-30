@@ -77,7 +77,7 @@ class AtomicJsonTests(unittest.TestCase):
                 while not stop.is_set():
                     if target.exists():
                         try:
-                            data = json.loads(target.read_text(encoding='utf-8'))
+                            data = util.read_json(target)
                             if 'writer' not in data:
                                 errors.append(AssertionError(f'invalid payload: {data}'))
                         except Exception as exc:
@@ -204,6 +204,25 @@ class SubprocessHygieneTests(unittest.TestCase):
                   'stderr': '\x1b[31m[Fatal] boom\x1b[0m'}
         self.assertEqual(util.extract_warning_lines(result),
                          ['[Warning] clean', '[Fatal] boom'])
+
+    def test_read_json_retries_transient_sharing_permission_error(self):
+        with tempfile.TemporaryDirectory(prefix='p21_read_retry_') as td:
+            target = Path(td) / 'data.json'
+            target.write_text('{"old": true}\n', encoding='utf-8')
+            real_read_text = Path.read_text
+            calls = {'n': 0}
+
+            def flaky_read_text(path_obj, *args, **kwargs):
+                if path_obj == target:
+                    calls['n'] += 1
+                    if calls['n'] < 3:
+                        raise PermissionError(13, 'Access is denied')
+                return real_read_text(path_obj, *args, **kwargs)
+
+            with mock.patch.object(Path, 'read_text', autospec=True, side_effect=flaky_read_text), \
+                 mock.patch.object(util.time, 'sleep'):
+                self.assertEqual(util.read_json(target), {'old': True})
+            self.assertEqual(calls['n'], 3)
 
     def test_write_json_retries_transient_replace_permission_error(self):
         with tempfile.TemporaryDirectory(prefix='p21_retry_') as td:

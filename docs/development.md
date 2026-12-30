@@ -52,11 +52,11 @@ Tests include invalid config/duplicate mapping/resume-mismatch/batch-failure beh
 
 ## Windows compatibility notes
 
-- Project locks never import `fcntl` on Windows; the POSIX `flock` backend is replaced by `msvcrt.locking` (persistent lock files under `<workspace>/locks/`). Unsupported platforms fail with a clear `ProjectLockError`.
+- Project locks never import `fcntl` on Windows; the POSIX `flock` backend is replaced by `msvcrt.locking` on a reserved byte at offset `LOCK_BYTE_OFFSET=4096` beyond the JSON metadata (persistent lock files under `<workspace>/locks/`), so metadata stays readable and busy errors include holder details. Unsupported platforms fail with a clear `ProjectLockError`.
 - `run_command` uses process-group kill on POSIX and `taskkill /PID <pid> /T /F` on Windows timeout, always closing and removing spool temp files; ANSI escape sequences are stripped and `\r` progress output is split/collapsed before warning extraction and returned tails.
-- `write_bytes_atomic`/`write_json` retry transient Windows `PermissionError` / sharing violations (`winerror` 5/32) on `os.replace` with bounded backoff while preserving unique temp names and cleanup.
+- `write_bytes_atomic`/`write_json` retry transient Windows `PermissionError` / sharing violations (`winerror` 5/32) on `os.replace` with bounded backoff/jitter while preserving unique temp names and cleanup. `read_json` also retries transient sharing violations, so Windows readers should prefer `read_json` over direct `Path.read_text()`.
 - JSON defaults/config loading accepts UTF-8 with or without BOM (`utf-8-sig`); generated files are written UTF-8 without BOM.
-- `--defaults`/`CHARACTER_PIPELINE_DEFAULTS` resolve relative paths against the override file directory; Windows user defaults use `%APPDATA%\character_pipeline\defaults.json`.
+- `--defaults`/`CHARACTER_PIPELINE_DEFAULTS` resolve relative paths against the override file directory and are accepted before or after the subcommand; Windows user defaults use `%APPDATA%\character_pipeline\defaults.json`. `--json-errors` emits structured JSON errors on stdout. `doctor` includes per-failure remediation hints and runs AssetStudio `--help` with the configured `DOTNET_ROOT` so present-but-broken executables fail.
 - The bash wrapper `character_pipeline` is POSIX-only; Windows uses the installed console script `character_pipeline.exe` or `python -m character_pipeline`.
 
 ## History map

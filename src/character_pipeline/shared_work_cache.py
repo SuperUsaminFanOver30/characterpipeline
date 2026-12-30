@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import shutil
 from pathlib import Path
 
@@ -88,6 +89,17 @@ def _clear_seeded_candidate_outputs(work_dir: Path):
             p.unlink()
 
 
+def _rewrite_embedded_paths(text: str, old_prefix: str, new_prefix: str) -> str:
+    """Rewrite raw and JSON-escaped occurrences of a moved path prefix."""
+    updated = text
+    for old_form, new_form in (
+            (old_prefix, new_prefix),
+            (json.dumps(old_prefix)[1:-1], json.dumps(new_prefix)[1:-1])):
+        if old_form:
+            updated = updated.replace(old_form, new_form)
+    return updated
+
+
 def promote_source_snapshot(staging_work_dir: Path, final_work_dir: Path):
     """Move a staged source snapshot into the final candidate work directory.
 
@@ -131,8 +143,9 @@ def promote_source_snapshot(staging_work_dir: Path, final_work_dir: Path):
                 text = p.read_text(encoding='utf-8')
             except (UnicodeDecodeError, OSError):
                 continue
-            if old_prefix in text:
-                p.write_text(text.replace(old_prefix, new_prefix), encoding='utf-8')
+            updated = _rewrite_embedded_paths(text, old_prefix, new_prefix)
+            if updated != text:
+                p.write_text(updated, encoding='utf-8')
 
 
 def _stage_code_hash(*rel_paths: str) -> str:

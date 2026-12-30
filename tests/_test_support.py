@@ -1,6 +1,7 @@
 """Shared portable paths and helpers for the character_pipeline test suite."""
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -57,3 +58,16 @@ def requires_repo_files(*relative_paths):
     return unittest.skipUnless(
         not missing,
         f'optional repo data missing: {", ".join(missing)}')
+
+
+def make_fake_tool_paths(base_dir) -> dict:
+    """Create dummy AssetStudio/dotnet paths that satisfy tool preflight checks."""
+    base = Path(base_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    assetstudio = base / ('AssetStudioModCLI.exe' if os.name == 'nt' else 'AssetStudioModCLI')
+    assetstudio.write_bytes(b'fake-assetstudio')
+    dotnet_root = base / 'dotnet'
+    dotnet_root.mkdir(parents=True, exist_ok=True)
+    dotnet_exe = dotnet_root / ('dotnet.exe' if os.name == 'nt' else 'dotnet')
+    dotnet_exe.write_bytes(b'fake-dotnet')
+    return {'assetstudio_executable': str(assetstudio), 'dotnet_root': str(dotnet_root)}

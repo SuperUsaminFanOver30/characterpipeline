@@ -192,6 +192,46 @@ class DoctorTests(unittest.TestCase):
             self.assertIn('[OK] python:', text)
             self.assertIn('Status: PASSED', text)
 
+    def test_doctor_failed_checks_include_hints_and_mark_partial_source_as_warning(self):
+        with tempfile.TemporaryDirectory(prefix='p12_hints_') as td:
+            td = Path(td)
+            defaults = self._fake_defaults()
+            defaults['source']['shared_shader_root'] = str(td / 'missing_shaders')
+            with mock.patch.object(doctor, 'load_defaults', return_value=defaults), \
+                 mock.patch.object(doctor, 'defaults_override_path', return_value=None), \
+                 mock.patch.object(doctor, '_check_templates', return_value={'ok': True, 'detail': 'ok'}), \
+                 mock.patch.object(doctor, '_check_tool', return_value={'ok': False, 'detail': 'missing: blender',
+                                                                        'hint': 'install blender'}), \
+                 mock.patch.object(doctor, '_check_dotnet', return_value={'ok': True, 'detail': 'ok', 'root': str(td)}):
+                report = doctor.run_doctor()
+            self.assertFalse(report['ok'])
+            shared = next(c for c in report['checks'] if c['name'] == 'shared_shader_root')
+            self.assertIn('hint', shared)
+            self.assertIn('source.shared_shader_root', shared['hint'])
+            source = next(c for c in report['checks'] if c['name'] == 'source_root')
+            self.assertTrue(source['skipped'])
+            self.assertTrue(source['warning'])
+            text = doctor.format_doctor_report(report)
+            self.assertIn('hint:', text)
+            self.assertIn('[WARN] source_root:', text)
+            self.assertIn('Defaults precedence:', text)
+            self.assertIn('--defaults PATH', text)
+
+    def test_doctor_assetstudio_check_requires_runnable_executable(self):
+        with tempfile.TemporaryDirectory(prefix='p12_as_') as td:
+            td = Path(td)
+            exe = td / ('AssetStudioModCLI.exe' if os.name == 'nt' else 'AssetStudioModCLI')
+            if os.name == 'nt':
+                exe.write_text('@echo off\r\nexit /b 1\r\n', encoding='utf-8')
+            else:
+                exe.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+                exe.chmod(0o755)
+            cfg = {'_path': None, 'tools': {'assetstudio_executable': str(exe)}}
+            result = doctor._check_tool(str(exe), cfg, run_help=True, hint='install as')
+            self.assertFalse(result['ok'])
+            self.assertIn('failed --help', result['detail'])
+            self.assertEqual(result['hint'], 'install as')
+
     def test_doctor_cli_json_output_and_failure_exit_code(self):
         report = {'schema_version': 1, 'ok': True, 'status': 'PASSED',
                   'checks': [{'name': 'python', 'ok': True, 'detail': 'ok'}]}
@@ -224,6 +264,24 @@ class DoctorTests(unittest.TestCase):
             self.assertEqual(report['status'], 'FAILED')
             self.assertFalse(report['config']['ok'])
             self.assertIn('config not found', report['config']['detail'])
+
+
+class WindowsSetupScriptTests(unittest.TestCase):
+    def test_setup_script_is_layout_aware_and_documents_bypass_and_blender_options(self):
+        script = (PIPELINE / 'scripts/setup_windows.ps1').read_text(encoding='utf-8')
+        self.assertIn('ExecutionPolicy Bypass', script)
+        self.assertIn('$RepoLayout', script)
+        self.assertIn('if ($RepoLayout)', script)
+        self.assertIn('-BlenderZip', script)
+        self.assertIn('-BlenderExe', script)
+        self.assertIn('Still missing:', script)
+        self.assertIn('re-running setup_windows.ps1 without -Force keeps existing', script)
+        self.assertTrue((PIPELINE / 'examples/windows/defaults.windows.json').is_file())
+        self.assertTrue((PIPELINE / 'examples/windows/defaults.standalone.windows.json').is_file())
+        standalone = json.loads((PIPELINE / 'examples/windows/defaults.standalone.windows.json').read_text())
+        self.assertEqual(standalone['tools']['assetstudio_executable'],
+                         '../../tools/AssetStudioModCli/AssetStudioModCLI.exe')
+        self.assertEqual(standalone['source']['shared_shader_root'], '../../shaders')
 
 
 class WindowsSubprocessHelperTests(unittest.TestCase):

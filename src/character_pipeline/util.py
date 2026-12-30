@@ -320,11 +320,28 @@ def sha256_file(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def read_json(path: Path):
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+READ_RETRY_ATTEMPTS = 40
+READ_RETRY_BACKOFF_SECONDS = 0.01
 
-ATOMIC_REPLACE_ATTEMPTS = 8
-ATOMIC_REPLACE_BACKOFF_SECONDS = 0.02
+ATOMIC_REPLACE_ATTEMPTS = 50
+ATOMIC_REPLACE_BACKOFF_SECONDS = 0.01
+
+
+def _retry_sleep(attempt: int, base_seconds: float, cap: float = 0.1) -> None:
+    # Small deterministic jitter avoids lock-step retries under contention.
+    jitter = (uuid.uuid4().int % 1000) / 1000.0
+    time.sleep(min(base_seconds * (attempt + 1), cap) * (0.75 + 0.25 * jitter))
+
+
+def read_json(path: Path):
+    raw_path = Path(path)
+    for attempt in range(READ_RETRY_ATTEMPTS):
+        try:
+            return json.loads(raw_path.read_text(encoding="utf-8-sig"))
+        except OSError as exc:
+            if attempt + 1 >= READ_RETRY_ATTEMPTS or not _is_replace_retryable(exc):
+                raise
+            _retry_sleep(attempt, READ_RETRY_BACKOFF_SECONDS)
 
 
 def _is_replace_retryable(exc: BaseException) -> bool:
@@ -347,7 +364,7 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
             except OSError as exc:
                 if attempt + 1 >= ATOMIC_REPLACE_ATTEMPTS or not _is_replace_retryable(exc):
                     raise
-                time.sleep(min(ATOMIC_REPLACE_BACKOFF_SECONDS * (attempt + 1), 0.25))
+                _retry_sleep(attempt, ATOMIC_REPLACE_BACKOFF_SECONDS)
     finally:
         try:
             if tmp.exists():

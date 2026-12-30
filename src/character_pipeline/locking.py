@@ -66,19 +66,16 @@ def _is_lock_busy(exc: OSError) -> bool:
     return code in busy_codes
 
 
-def _ensure_lock_byte(fd: int) -> None:
-    if os.fstat(fd).st_size < 1:
-        os.lseek(fd, 0, os.SEEK_SET)
-        os.write(fd, b'\n')
-        os.fsync(fd)
+LOCK_BYTE_OFFSET = 4096
 
 
 def _try_acquire_lock(fd: int) -> None:
     if _LOCK_BACKEND == 'flock':
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     elif _LOCK_BACKEND == 'msvcrt':
-        _ensure_lock_byte(fd)
-        os.lseek(fd, 0, os.SEEK_SET)
+        # Lock a reserved byte far beyond the JSON metadata so Windows byte-range
+        # locking cannot hide the metadata from readers while the lock is held.
+        os.lseek(fd, LOCK_BYTE_OFFSET, os.SEEK_SET)
         msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
     else:
         raise ProjectLockError(
@@ -90,7 +87,7 @@ def _release_lock(fd: int) -> None:
     if _LOCK_BACKEND == 'flock':
         fcntl.flock(fd, fcntl.LOCK_UN)
     elif _LOCK_BACKEND == 'msvcrt':
-        os.lseek(fd, 0, os.SEEK_SET)
+        os.lseek(fd, LOCK_BYTE_OFFSET, os.SEEK_SET)
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
 
 

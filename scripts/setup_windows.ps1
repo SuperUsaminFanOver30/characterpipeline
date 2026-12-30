@@ -1,6 +1,8 @@
 # Optional, non-destructive Windows bootstrap for character_pipeline.
 # Installs AssetStudioModCLI v0.20.0 portable, creates a venv, installs this package,
 # and writes a UTF-8 (no BOM) user defaults override if none exists.
+# If PowerShell blocks the script, run:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
 [CmdletBinding()]
 param(
     [switch]$Force,
@@ -9,15 +11,20 @@ param(
     [switch]$SkipDefaults,
     [string]$DotnetRoot = 'C:\Program Files\dotnet',
     [string]$BlenderExe = '',
+    [string]$BlenderZip = '',
     [string]$ExpectedAssetStudioSha256 = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $PipelineDir = Split-Path -Parent $PSScriptRoot
-$RepoRoot = Split-Path -Parent (Split-Path -Parent $PipelineDir)
-if (-not (Test-Path (Join-Path $RepoRoot 'tools'))) {
-    # Standalone layout: pipeline directory is the repository root.
+$ParentRepo = Split-Path -Parent (Split-Path -Parent $PipelineDir)
+$RepoLayout = ((Split-Path -Parent $PipelineDir) -ieq (Join-Path $ParentRepo 'tools')) -and
+              (Test-Path (Join-Path $ParentRepo 'tools\character_pipeline\pyproject.toml'))
+if ($RepoLayout) {
+    $RepoRoot = $ParentRepo
+} else {
+    # Standalone checkout: the pipeline directory is the repository root.
     $RepoRoot = $PipelineDir
 }
 $ToolsDir = Join-Path $RepoRoot 'tools'
@@ -55,10 +62,23 @@ if (-not $SkipAssetStudio) {
     }
 }
 
-if (-not (Test-Path (Join-Path $ToolsDir 'blender-5.3.1-windows-x64\blender.exe'))) {
-    Write-Host "Blender 5.3.1 not found under tools\blender-5.3.1-windows-x64\blender.exe."
-    Write-Host "Download Blender 5.3.1 for Windows x64 manually and place blender.exe there,"
-    Write-Host "or set blender.primary_executable in your defaults override."
+$BlenderDir = Join-Path $ToolsDir 'blender-5.3.1-windows-x64'
+$BlenderPath = if ($BlenderExe) { [System.IO.Path]::GetFullPath($BlenderExe) } else { Join-Path $BlenderDir 'blender.exe' }
+if ($BlenderZip) {
+    if (-not (Test-Path $BlenderZip)) { throw "Blender zip not found: $BlenderZip" }
+    if ((Test-Path $BlenderPath) -and (-not $Force)) {
+        Write-Host "Keeping existing Blender at $BlenderPath (use -Force to replace)."
+    } else {
+        if (Test-Path $BlenderDir) { Remove-Item -Recurse -Force $BlenderDir }
+        New-Item -ItemType Directory -Force -Path $BlenderDir | Out-Null
+        Expand-Archive -Path $BlenderZip -DestinationPath $BlenderDir -Force
+        Write-Host "Extracted Blender archive to $BlenderDir"
+    }
+}
+if (-not (Test-Path $BlenderPath)) {
+    Write-Host "Blender 5.3.1 not found at $BlenderPath."
+    Write-Host "Download Blender 5.3.1 for Windows x64 and place blender.exe at $BlenderPath,"
+    Write-Host "or pass -BlenderZip <zip> / -BlenderExe <path>, or set blender.primary_executable in your defaults override."
 }
 
 $VenvDir = Join-Path $RepoRoot '.venv'
@@ -82,12 +102,7 @@ if (-not $SkipDefaults) {
         Write-Host "Keeping existing user defaults $DefaultsPath (use -Force to replace)."
     } else {
         New-Item -ItemType Directory -Force -Path $DefaultsDir | Out-Null
-        $Blender = $BlenderExe
-        if (-not $Blender) {
-            $Blender = Join-Path $ToolsDir 'blender-5.3.1-windows-x64\blender.exe'
-        } else {
-            $Blender = [System.IO.Path]::GetFullPath($Blender)
-        }
+        $Blender = $BlenderPath
         $Defaults = [ordered]@{
             source = [ordered]@{ shared_shader_root = (Join-Path $RepoRoot 'shaders') }
             tools = [ordered]@{
@@ -106,5 +121,26 @@ if (-not $SkipDefaults) {
     }
 }
 
+$Missing = @()
+if (-not (Test-Path (Join-Path $AssetStudioDir 'AssetStudioModCLI.exe'))) { $Missing += 'AssetStudioModCLI.exe' }
+if (-not (Test-Path $BlenderPath)) { $Missing += "Blender ($BlenderPath)" }
+$ShaderDir = Join-Path $RepoRoot 'shaders'
+if (-not (Test-Path $ShaderDir) -or -not (Get-ChildItem -Path $ShaderDir -Filter '*.unity3d' -ErrorAction SilentlyContinue)) {
+    $Missing += "shared shader bundles ($ShaderDir\*.unity3d)"
+}
+$ModelsDir = Join-Path $RepoRoot 'models'
+if (-not (Test-Path $ModelsDir)) { $Missing += "costume source models ($ModelsDir\<Character>\<Costume>\*.unity3d)" }
+if ($Missing.Count -gt 0) {
+    Write-Host ("Still missing: " + ($Missing -join '; '))
+} else {
+    Write-Host "All required tools, shaders, and model folders are present."
+}
+if (-not $SkipDefaults) {
+    Write-Host "Note: re-running setup_windows.ps1 without -Force keeps existing $DefaultsPath."
+}
 Write-Host "Next: activate .venv, then run:"
-Write-Host "  .\.venv\Scripts\character_pipeline.exe --defaults .\examples\windows\defaults.windows.json doctor"
+if ($RepoLayout) {
+    Write-Host "  .\.venv\Scripts\character_pipeline.exe --defaults .\examples\windows\defaults.windows.json doctor"
+} else {
+    Write-Host "  .\.venv\Scripts\character_pipeline.exe doctor"
+}

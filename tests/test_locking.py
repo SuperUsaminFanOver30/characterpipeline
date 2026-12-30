@@ -108,6 +108,8 @@ class ProjectLockTests(unittest.TestCase):
                     capture_output=True, text=True, timeout=30)
                 self.assertEqual(child.returncode, 7, child.stderr)
                 self.assertIn('project busy', child.stderr)
+                self.assertIn(f'pid={os.getpid()}', child.stderr)
+                self.assertIn('operation=win_op', child.stderr)
             with locking.project_lock(target, 'win_again', workspace=ws):
                 pass
 

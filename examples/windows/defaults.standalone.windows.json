@@ -1,0 +1,14 @@
+{
+  "source": {
+    "shared_shader_root": "../../shaders"
+  },
+  "tools": {
+    "python": "python",
+    "assetstudio_executable": "../../tools/AssetStudioModCli/AssetStudioModCLI.exe",
+    "dotnet_root": "C:/Program Files/dotnet"
+  },
+  "blender": {
+    "primary_executable": "../../tools/blender-5.3.1-windows-x64/blender.exe",
+    "secondary_executable": "../../tools/blender-5.3.1-windows-x64/blender.exe"
+  }
+}

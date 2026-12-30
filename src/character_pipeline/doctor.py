@@ -25,10 +25,11 @@ def _check_python() -> dict:
     }
 
 
-def _runtime_output(executable: Path, args: list[str], timeout: int = 20) -> dict:
+def _runtime_output(executable: Path, args: list[str], timeout: int = 20,
+                    env: dict | None = None) -> dict:
     try:
         cp = subprocess.run([str(executable)] + args, capture_output=True, text=True,
-                            timeout=timeout, check=False)
+                            timeout=timeout, check=False, env=env)
     except Exception as exc:
         return {'returncode': None, 'stdout': '', 'stderr': f'{type(exc).__name__}: {exc}',
                 'error': f'{type(exc).__name__}: {exc}'}
@@ -45,11 +46,15 @@ def _check_dotnet(cfg: dict) -> dict:
               'commands': {}, 'ok': False}
     if not root.is_dir() or not executable.is_file():
         result['detail'] = f'missing dotnet executable: {executable}'
+        result['hint'] = ('Install the .NET 10 runtime (Microsoft.NETCore.App 10.x) from '
+                          'https://dotnet.microsoft.com/download/dotnet/10.0 and point '
+                          f'tools.dotnet_root at the directory containing dotnet.exe/dotnet ({root}).')
         return result
     run = _runtime_output(executable, ['--list-runtimes'])
     result['commands']['list_runtimes'] = run
     if run['returncode'] != 0:
         result['detail'] = f'dotnet --list-runtimes failed: {run["error"] or run["stderr"] or run["stdout"]}'
+        result['hint'] = 'Ensure tools.dotnet_root points at a working .NET 10 installation.'
         return result
     versions = []
     for line in run['stdout'].splitlines():
@@ -64,24 +69,42 @@ def _check_dotnet(cfg: dict) -> dict:
     else:
         result['detail'] = ('Microsoft.NETCore.App 10.x runtime not found; install .NET 10 '
                             f'(reported: {", ".join(result["runtime_versions"]) or "none"})')
+        result['hint'] = ('Install the .NET 10 runtime from '
+                          'https://dotnet.microsoft.com/download/dotnet/10.0 (Microsoft.NETCore.App 10.x).')
     return result
 
 
-def _check_tool(configured: str, cfg: dict, *, run_version: bool = False) -> dict:
+def _check_tool(configured: str, cfg: dict, *, run_version: bool = False,
+                run_help: bool = False, env: dict | None = None,
+                hint: str = '') -> dict:
     resolved = resolve_config_path(configured, config_path=cfg.get('_path'), legacy_root=ROOT)
     result = {'configured': configured, 'resolved': str(resolved), 'exists': resolved.is_file(),
               'commands': {}, 'ok': resolved.is_file()}
     if resolved.is_file():
         result['detail'] = str(resolved)
-        if run_version:
-            run = _runtime_output(resolved, ['--version'], timeout=30)
+        if run_help:
+            run = _runtime_output(resolved, ['--help'], timeout=30, env=env)
+            result['commands']['help'] = run
+            first_line = next((ln.strip() for ln in run['stdout'].splitlines() if ln.strip()), '')
+            result['ok'] = run['returncode'] == 0
+            result['detail'] = (f'{resolved} ({first_line})' if result['ok']
+                                else f'{resolved} failed --help: '
+                                     f'{run["error"] or run["stderr"] or run["stdout"]}')
+            if not result['ok']:
+                result['hint'] = hint or f'Replace or reinstall the executable at {resolved}.'
+        elif run_version:
+            run = _runtime_output(resolved, ['--version'], timeout=30, env=env)
             result['commands']['version'] = run
             first_line = next((ln.strip() for ln in run['stdout'].splitlines() if ln.strip()), '')
             result['version'] = first_line
             result['ok'] = run['returncode'] == 0
             result['detail'] = first_line or (run['error'] or run['stderr'] or str(resolved))
+            if not result['ok']:
+                result['hint'] = hint or f'Replace or reinstall the executable at {resolved}.'
     else:
         result['detail'] = f'missing: {resolved}'
+        if hint:
+            result['hint'] = hint
     return result
 
 
@@ -116,13 +139,17 @@ def _check_templates() -> dict:
 
 
 def run_doctor(*, config_path=None, source=None) -> dict:
+    templates_check = _check_templates()
+    if not templates_check.get('ok'):
+        templates_check['hint'] = ('Packaged runtime templates are missing; reinstall the package '
+                                   '(python -m pip install .) or repair the checkout.')
     report = {
         'schema_version': 1,
         'python': _check_python(),
         'platform': {'os_name': os.name, 'system': platform.system(),
                      'release': platform.release(), 'machine': platform.machine(),
                      'ok': True, 'detail': f'{platform.system()} {platform.release()} ({platform.machine()})'},
-        'templates': _check_templates(),
+        'templates': templates_check,
     }
     cfg = None
     loaded_defaults = None
@@ -132,11 +159,13 @@ def run_doctor(*, config_path=None, source=None) -> dict:
         override = defaults_override_path()
         report['defaults'] = {'builtin': str(config.DEFAULTS_PATH),
                               'override': str(override) if override else None,
-                              'ok': True, 'detail': str(override) if override else 'packaged defaults.json'}
+                              'ok': True,
+                              'detail': str(override) if override else 'packaged defaults.json (no user override)'}
     except Exception as exc:
         defaults_error = exc
         report['defaults'] = {'builtin': str(config.DEFAULTS_PATH), 'override': None,
-                              'ok': False, 'detail': str(exc)}
+                              'ok': False, 'detail': str(exc),
+                              'hint': 'Fix the defaults override JSON (UTF-8, no BOM recommended) or pass --defaults PATH.'}
 
     config_check = None
     if config_path is not None:
@@ -154,7 +183,10 @@ def run_doctor(*, config_path=None, source=None) -> dict:
     if effective is None:
         error_text = str(defaults_error or 'defaults unavailable')
         for key in ('shared_shader_root', 'source_root', 'assetstudio', 'dotnet', 'blender'):
-            report[key] = {'ok': False, 'detail': error_text}
+            report[key] = {'ok': False, 'detail': error_text,
+                           'hint': 'Fix the defaults override JSON and retry doctor.'}
+        if isinstance(report.get('defaults'), dict):
+            report['defaults']['hint'] = 'Fix the defaults override JSON and retry doctor.'
         report['config'] = config_check
         report['checks'] = _flatten_checks(report)
         report['ok'] = False
@@ -163,6 +195,10 @@ def run_doctor(*, config_path=None, source=None) -> dict:
 
     source_cfg = effective.get('source') or {}
     shared = _check_source_root(source_cfg.get('shared_shader_root', 'shaders'), effective, 'shared_shader_root')
+    if not shared.get('ok'):
+        shared['hint'] = (f'Place shared shader .unity3d bundles under {shared.get("root")} '
+                          'or set source.shared_shader_root in a defaults override '
+                          '(--defaults PATH / CHARACTER_PIPELINE_DEFAULTS).')
     report['shared_shader_root'] = shared
     source_value = None
     if cfg is not None:
@@ -170,17 +206,37 @@ def run_doctor(*, config_path=None, source=None) -> dict:
     elif source is not None:
         source_value = str(resolve_user_path(source))
     if source_value:
-        report['source_root'] = _check_source_root(source_value, effective, 'source_root')
+        source_check = _check_source_root(source_value, effective, 'source_root')
+        if not source_check.get('ok'):
+            source_check['hint'] = (f'Check that {source_check.get("root")} exists and contains '
+                                    'costume .unity3d bundles, or pass a different --config/--source.')
+        report['source_root'] = source_check
     else:
-        report['source_root'] = {'configured': None, 'ok': None, 'skipped': True,
-                                 'detail': 'not configured (pass --config or --source)'}
+        report['source_root'] = {'configured': None, 'ok': None, 'skipped': True, 'warning': True,
+                                 'detail': 'not configured (pass --config or --source); source checks skipped'}
 
     tools = effective.get('tools') or {}
     blender_cfg = effective.get('blender') or {}
-    report['assetstudio'] = _check_tool(tools.get('assetstudio_executable', ''), effective)
-    report['dotnet'] = _check_dotnet(effective)
-    report['blender'] = _check_tool(blender_cfg.get('primary_executable', ''), effective,
-                                    run_version=True)
+    dotnet_check = _check_dotnet(effective)
+    report['dotnet'] = dotnet_check
+    dotnet_root = dotnet_check.get('root')
+    as_env = dict(os.environ)
+    if dotnet_root:
+        as_env['DOTNET_ROOT'] = str(dotnet_root)
+    as_path = resolve_config_path(tools.get('assetstudio_executable', ''),
+                                  config_path=effective.get('_path'), legacy_root=ROOT)
+    report['assetstudio'] = _check_tool(
+        tools.get('assetstudio_executable', ''), effective, run_help=True, env=as_env,
+        hint=(f'Install AssetStudioModCLI v0.20.0 portable (AssetStudioModCLI.exe) at {as_path} '
+              'or set tools.assetstudio_executable in a defaults override.'))
+    blender_path = resolve_config_path(blender_cfg.get('primary_executable', ''),
+                                       config_path=effective.get('_path'), legacy_root=ROOT)
+    report['blender'] = _check_tool(
+        blender_cfg.get('primary_executable', ''), effective, run_version=True,
+        hint=(f'Download Blender 5.3.1 Windows x64 and place blender.exe at {blender_path}, '
+              'or set blender.primary_executable in your defaults override.'))
+    if config_check is not None and not config_check.get('ok'):
+        config_check['hint'] = 'Fix the config JSON or pass a different --config PATH.'
     report['config'] = config_check
     report['checks'] = _flatten_checks(report)
     report['ok'] = all(c['ok'] for c in report['checks'] if c.get('ok') is not None)
@@ -198,10 +254,14 @@ def _flatten_checks(report: dict) -> list[dict]:
             continue
         checks.append({'name': key, 'ok': item.get('ok'),
                        'skipped': bool(item.get('skipped')),
-                       'detail': item.get('detail', '')})
+                       'warning': bool(item.get('warning')),
+                       'detail': item.get('detail', ''),
+                       'hint': item.get('hint')})
     if report.get('config') is not None:
         checks.append({'name': 'config', 'ok': report['config'].get('ok'),
-                       'skipped': False, 'detail': report['config'].get('detail', '')})
+                       'skipped': False, 'warning': False,
+                       'detail': report['config'].get('detail', ''),
+                       'hint': report['config'].get('hint')})
     return checks
 
 
@@ -209,9 +269,14 @@ def format_doctor_report(report: dict) -> str:
     lines = ['Character Pipeline Doctor']
     for check in report.get('checks') or []:
         if check.get('skipped') or check.get('ok') is None:
-            mark = 'SKIP'
+            mark = 'WARN' if check.get('warning') else 'SKIP'
         else:
             mark = 'OK' if check.get('ok') else 'FAIL'
         lines.append(f'[{mark}] {check["name"]}: {check.get("detail", "")}')
+        if check.get('hint') and mark in ('FAIL', 'WARN'):
+            lines.append(f'       hint: {check["hint"]}')
+    lines.append('Defaults precedence: --defaults PATH > CHARACTER_PIPELINE_DEFAULTS > '
+                 'platform user config (%APPDATA% on Windows, XDG on POSIX).')
+    lines.append('Tip: --defaults and --json-errors may be placed before or after the subcommand.')
     lines.append(f'Status: {report.get("status", "FAILED")}')
     return '\n'.join(lines)

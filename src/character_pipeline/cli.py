@@ -14,6 +14,36 @@ def _user_path(p):
     return resolve_user_path(p) if p is not None else None
 
 
+_JSON_ERRORS = False
+WORKSPACE_HELP = 'workspace root (default: CHARACTER_PIPELINE_WORKSPACE or <repo>/workspace)'
+
+
+def _error_payload(command, exc):
+    payload = {
+        'schema_version': 1,
+        'status': 'FAILED',
+        'command': command,
+        'error': str(exc),
+        'code': type(exc).__name__,
+        'exit_code': cli_exit_code(exc),
+    }
+    blockers = getattr(exc, 'blockers', None)
+    if blockers:
+        payload['blockers'] = blockers
+    details = getattr(exc, 'details', None)
+    if details:
+        payload['details'] = details
+    return payload
+
+
+def _report_failure(command, exc, *, text=None):
+    if _JSON_ERRORS:
+        _print_json(_error_payload(command, exc))
+    else:
+        print(text or f'{command} failed: {exc}', file=sys.stderr)
+    return cli_exit_code(exc)
+
+
 def cmd_discover(args):
     try:
         src = _user_path(args.source)
@@ -21,8 +51,7 @@ def cmd_discover(args):
             raise CliUsageError(f'source does not exist: {src}')
         info = discover_source(src)
     except Exception as exc:
-        print(f'discover failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('discover', exc)
     _print_json(info)
     return 0
 
@@ -32,8 +61,7 @@ def cmd_plan(args):
         try:
             cfg = load_config(_user_path(path))
         except Exception as exc:
-            print(f'plan failed for {path}: {exc}', file=sys.stderr)
-            return cli_exit_code(exc)
+            return _report_failure('plan', exc, text=f'plan failed for {path}: {exc}')
         stages = [{'id': sid, 'name': STAGE_TITLES[sid], 'output_dir': f'stages/{sid}'} for sid in STAGE_ORDER]
         unresolved = find_unresolved_human_review(cfg)
         ready = not unresolved
@@ -68,7 +96,7 @@ def cmd_run(args):
                          scheduler=getattr(args, 'scheduler', 'linear'),
                          workers=getattr(args, 'workers', None))
     except Exception as exc:
-        print(f'run failed: {exc}', file=sys.stderr); return cli_exit_code(exc)
+        return _report_failure('run', exc)
     output = m.get('run_dir') or (str(out_path) if out_path is not None else None)
     print(json.dumps({'run_name': m['run_name'], 'overall_status': m['overall_status'], 'output': output}, indent=2))
     return 0 if m.get('requested_status') == 'PASSED' else 1
@@ -78,7 +106,8 @@ def cmd_batch(args):
     explicit_root = args.output_root is not None
     root = _user_path(args.output_root) if explicit_root else (ws / 'runs')
     if explicit_root and root.exists() and any(root.iterdir()) and not (args.overwrite or args.resume):
-        print(f'batch failed: output root already exists and is non-empty: {root}; use --overwrite or --resume', file=sys.stderr); return 2
+        exc = CliUsageError(f'output root already exists and is non-empty: {root}; use --overwrite or --resume')
+        return _report_failure('batch', exc)
     root.mkdir(parents=True, exist_ok=True)
     results = []
     for cfg_path_raw in args.configs:
@@ -110,7 +139,7 @@ def cmd_validate(args):
         res = validate_existing(_user_path(args.config), _user_path(args.output) if args.output else None,
                                 workspace=args.workspace, run_id=args.run_id)
     except Exception as exc:
-        print(f'validate failed: {exc}', file=sys.stderr); return cli_exit_code(exc)
+        return _report_failure('validate', exc)
     print(json.dumps({'status': res.get('status'), 'passed': res.get('passed'), 'failed': res.get('failed'), 'total': res.get('total'),
                       'report': res.get('report_path')}, indent=2))
     return 0 if res.get('status') == 'PASSED' else 1
@@ -125,7 +154,7 @@ def cmd_init_config(args):
                              workspace=getattr(args, 'workspace', None),
                              run_id=getattr(args, 'run_id', 'init_config'))
     except Exception as exc:
-        print(f'init-config failed: {exc}', file=sys.stderr); return cli_exit_code(exc)
+        return _report_failure('init-config', exc)
     payload = {'status': report.get('status'), 'output_config': report.get('output_config'),
                'report': report.get('report_path'), 'human_decisions': len(report.get('human_decisions', [])),
                'human_choice_fields': len(report.get('human_choices', [])),
@@ -144,8 +173,7 @@ def cmd_shared_init(args):
         from .shared_project import init_shared_project
         rep = init_shared_project(_user_path(args.project) if args.project else None, workspace=args.workspace)
     except Exception as exc:
-        print(f'shared-init failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('shared-init', exc)
     _print_json(rep)
     return 0
 
@@ -159,8 +187,7 @@ def cmd_shared_sync(args, plan=False):
                           workspace=args.workspace,
                           run_id=getattr(args, 'run_id', None) or ('shared_plan' if plan else 'shared_sync'))
     except Exception as exc:
-        print(f"{'shared-plan' if plan else 'shared-sync'} failed: {exc}", file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('shared-plan' if plan else 'shared-sync', exc)
     _print_json(rep)
     return 0
 
@@ -170,8 +197,7 @@ def cmd_shared_remove(args):
         from .shared_project import shared_remove
         rep = shared_remove(_user_path(args.project) if args.project else None, args.costume, workspace=args.workspace)
     except Exception as exc:
-        print(f'shared-remove failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('shared-remove', exc)
     _print_json(rep)
     return 0
 
@@ -181,8 +207,7 @@ def cmd_shared_validate(args):
         from .shared_project import shared_validate
         rep = shared_validate(_user_path(args.project) if args.project else None, costume_id=args.costume, workspace=args.workspace)
     except Exception as exc:
-        print(f'shared-validate failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('shared-validate', exc)
     _print_json(rep)
     return 0 if rep.get('status') == 'PASSED' else 1
 
@@ -193,8 +218,7 @@ def cmd_shared_upgrade(args):
         rep = shared_upgrade(_user_path(args.project) if args.project else None, action=args.action, backup_id=args.backup,
                              templates_root=_user_path(args.templates_dir), workspace=args.workspace)
     except Exception as exc:
-        print(f'shared-upgrade failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('shared-upgrade', exc)
     _print_json(rep)
     return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
 
@@ -203,10 +227,7 @@ def cmd_add(args):
     try:
         from .m15_add import add_costume, M15Error
     except Exception as exc:
-        print(json.dumps({'status': 'FAILED', 'operation': 'add', 'error': str(exc)},
-                         indent=2, sort_keys=True))
-        print(f'add failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('add', exc)
     try:
         rep = add_costume(
             _user_path(args.source),
@@ -220,16 +241,8 @@ def cmd_add(args):
             report_out=_user_path(args.report_out),
             workspace=args.workspace, run_id=getattr(args, 'run_id', None),
         )
-    except M15Error as exc:
-        payload = {'status': 'FAILED', 'operation': 'add', 'error': str(exc),
-                   'blockers': exc.blockers, 'details': exc.details}
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        print(f'add failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
     except Exception as exc:
-        print(json.dumps({'status': 'FAILED', 'operation': 'add', 'error': str(exc)}, indent=2, sort_keys=True))
-        print(f'add failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('add', exc)
     _print_json(rep)
     if rep.get('status') == 'BLOCKED':
         return 2
@@ -262,17 +275,16 @@ def cmd_add_batch(args):
     try:
         from .m15_add import add_costume, M15Error
     except Exception as exc:
-        print(f'add-batch failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('add-batch', exc)
     sources = list(getattr(args, 'sources', None) or []) + list(getattr(args, 'sources_option', None) or [])
     if not sources:
-        print('add-batch failed: at least one source is required', file=sys.stderr)
-        return 2
+        exc = CliUsageError('at least one source is required')
+        return _report_failure('add-batch', exc)
     project = _user_path(args.project)
     export_to = _user_path(args.export_to)
     if project is not None and export_to is not None:
-        print('add-batch failed: specify only one of --project or --export-to', file=sys.stderr)
-        return 2
+        exc = CliUsageError('specify only one of --project or --export-to')
+        return _report_failure('add-batch', exc)
     ws = workspace_root(args.workspace)
     mode = 'export' if export_to is not None else 'shared'
     target = export_to if export_to is not None else (
@@ -330,8 +342,7 @@ def cmd_cache_info(args):
         from .cache_ops import cache_info
         report = cache_info(workspace=getattr(args, 'workspace', None))
     except Exception as exc:
-        print(f'cache-info failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('cache-info', exc)
     _print_json(report)
     return 0
 
@@ -344,8 +355,7 @@ def cmd_cache_prune(args):
                              costume_id=getattr(args, 'costume', None),
                              run_id=getattr(args, 'run_id', None))
     except Exception as exc:
-        print(f'cache-prune failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('cache-prune', exc)
     _print_json(report)
     return 0
 
@@ -355,8 +365,7 @@ def cmd_doctor(args):
         from .doctor import run_doctor, format_doctor_report
         report = run_doctor(config_path=args.config, source=args.source)
     except Exception as exc:
-        print(f'doctor failed: {exc}', file=sys.stderr)
-        return cli_exit_code(exc)
+        return _report_failure('doctor', exc)
     if getattr(args, 'json', False):
         _print_json(report)
     else:
@@ -364,11 +373,20 @@ def cmd_doctor(args):
     return 0 if report.get('ok') else 1
 
 
+def _add_workspace_option(sp):
+    sp.add_argument('--workspace', help=WORKSPACE_HELP)
+
+
 def build_parser():
-    p = argparse.ArgumentParser(prog='character_pipeline', description='M8 Character Integration Automation CLI')
+    p = argparse.ArgumentParser(
+        prog='character_pipeline', description='M8 Character Integration Automation CLI',
+        epilog='Exit codes: 0 success, 1 pipeline/validation failure, 2 CLI/config/usage error. '
+               'Global options --defaults PATH and --json-errors may appear before or after the subcommand.')
     p.add_argument('--version', action='version', version='character_pipeline 1.0.0')
     p.add_argument('--defaults', metavar='PATH',
                    help='partial defaults override JSON (deep-merged over packaged defaults; relative paths resolve against this file)')
+    p.add_argument('--json-errors', action='store_true',
+                   help='on failure print one JSON error object to stdout and keep stderr quiet')
     sub = p.add_subparsers(dest='command', required=True)
     sp = sub.add_parser('discover', help='discover source bundles and print inventory (read-only)')
     sp.add_argument('source'); sp.set_defaults(func=cmd_discover)
@@ -377,7 +395,7 @@ def build_parser():
     sp.set_defaults(func=cmd_plan)
     sp = sub.add_parser('run', help='run pipeline for one config')
     sp.add_argument('--config', required=True); sp.add_argument('--output', help='explicit output run directory (default: <workspace>/runs/<costume>/<run_id>)')
-    sp.add_argument('--run-id'); sp.add_argument('--workspace', help='workspace root (default: CHARACTER_PIPELINE_WORKSPACE or <repo>/workspace)')
+    sp.add_argument('--run-id'); _add_workspace_option(sp)
     sp.add_argument('--from', dest='from_stage', choices=STAGE_ORDER); sp.add_argument('--to', dest='to_stage', choices=STAGE_ORDER)
     sp.add_argument('--scheduler', choices=['linear', 'dag'], default='linear',
                     help='stage scheduler: linear (default, fail-fast) or dag (dependency-based parallel workers)')
@@ -386,20 +404,20 @@ def build_parser():
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser('batch', help='run multiple configs; one failure does not stop others')
     sp.add_argument('--configs', nargs='+', required=True); sp.add_argument('--output-root', help='explicit output root (default: <workspace>/runs)')
-    sp.add_argument('--workspace', help='workspace root')
+    _add_workspace_option(sp)
     sp.add_argument('--overwrite', action='store_true'); sp.add_argument('--resume', action='store_true')
     sp.set_defaults(func=cmd_batch)
     sp = sub.add_parser('validate', help='run validation on existing output directory')
     sp.add_argument('--config', required=True); sp.add_argument('--output')
-    sp.add_argument('--workspace', help='workspace root'); sp.add_argument('--run-id')
+    _add_workspace_option(sp); sp.add_argument('--run-id')
     sp.set_defaults(func=cmd_validate)
     sp = sub.add_parser('init-config', help='draft a costume configuration from source bundles (read-only on source)')
     sp.add_argument('--source', required=True, help='costume source directory containing .unity3d bundles')
     sp.add_argument('--output', help='new draft config JSON path (default: <workspace>/configs/<costume>/draft.json)')
-    sp.add_argument('--workspace', help='workspace root'); sp.add_argument('--run-id')
+    _add_workspace_option(sp); sp.add_argument('--run-id')
     sp.add_argument('--report', help='new provenance/report JSON path (default: <output stem>.report.json)')
     sp.add_argument('--work-dir', help='optional new/empty work directory for extraction/dump evidence')
-    sp.add_argument('--shared-shader-root', default=None, help='shared shader library root (default: <repo>/shaders)')
+    sp.add_argument('--shared-shader-root', default=None, help='shared shader library root (default: source.shared_shader_root from defaults override/user config, falling back to <repo>/shaders)')
     sp.add_argument('--variant-profile', choices=['standard', 'hq-only'], default='standard',
                     help='source variant template profile: standard (Base+HQ 11-bundle template) or explicit hq-only (9-bundle HQ-only package; no Base coverage)')
     sp.set_defaults(func=cmd_init_config)
@@ -409,7 +427,7 @@ def build_parser():
     g = sp.add_mutually_exclusive_group(required=False)
     g.add_argument('--project', help='shared project target (default: <workspace>/projects/shared_unity_project)')
     g.add_argument('--export-to', help='export Unity asset folder into this existing Unity project instead of syncing (default: <workspace>/projects/export_project)')
-    sp.add_argument('--workspace', help='workspace root')
+    _add_workspace_option(sp)
     sp.add_argument('--run-id', help='workspace run id (default: add_shared / add_export)')
     sp.add_argument('--enable-base', action='store_true', help='opt in to Base variant for standard source package')
     sp.add_argument('--dry-run', action='store_true', help='read-only plan; no prompts and no target writes')
@@ -432,7 +450,7 @@ def build_parser():
     g = sp.add_mutually_exclusive_group(required=False)
     g.add_argument('--project', help='shared project target (default: <workspace>/projects/shared_unity_project)')
     g.add_argument('--export-to', help='export Unity asset folder into this existing Unity project instead of syncing')
-    sp.add_argument('--workspace', help='workspace root')
+    _add_workspace_option(sp)
     sp.add_argument('--run-id', help='per-costume workspace run id (default: add_shared / add_export)')
     sp.add_argument('--enable-base', action='store_true', help='opt in to Base variant for standard source packages')
     sp.add_argument('--dry-run', action='store_true', help='read-only plan for every source; no target/config/summary writes')
@@ -446,25 +464,25 @@ def build_parser():
     sp.set_defaults(func=cmd_add_batch)
     sp = sub.add_parser('shared-init', help='initialize one shared Unity project for multiple costumes')
     sp.add_argument('--project')
-    sp.add_argument('--workspace', help='workspace root')
+    _add_workspace_option(sp)
     sp.set_defaults(func=cmd_shared_init)
     sp = sub.add_parser('shared-sync', help='install/update one costume in a shared Unity project')
     sp.add_argument('--project'); sp.add_argument('--config', required=True)
-    sp.add_argument('--workspace', help='workspace root'); sp.add_argument('--run-id')
+    _add_workspace_option(sp); sp.add_argument('--run-id')
     sp.add_argument('--work-dir', help='isolated cache work directory (default under workspace/cache)')
     sp.add_argument('--no-reuse-work-dir', action='store_true', help='rerun source stages even if work cache matches')
     sp.set_defaults(func=lambda args: cmd_shared_sync(args, plan=False))
     sp = sub.add_parser('shared-plan', help='plan one costume shared-project sync without writing')
     sp.add_argument('--project'); sp.add_argument('--config', required=True)
-    sp.add_argument('--workspace', help='workspace root'); sp.add_argument('--run-id')
+    _add_workspace_option(sp); sp.add_argument('--run-id')
     sp.add_argument('--work-dir', help='isolated cache work directory')
     sp.add_argument('--no-reuse-work-dir', action='store_true')
     sp.set_defaults(func=lambda args: cmd_shared_sync(args, plan=True))
     sp = sub.add_parser('shared-remove', help='remove one costume from a shared Unity project')
-    sp.add_argument('--project'); sp.add_argument('--workspace', help='workspace root'); sp.add_argument('--costume', required=True)
+    sp.add_argument('--project'); _add_workspace_option(sp); sp.add_argument('--costume', required=True)
     sp.set_defaults(func=cmd_shared_remove)
     sp = sub.add_parser('shared-validate', help='validate shared project and all installed costumes')
-    sp.add_argument('--project'); sp.add_argument('--workspace', help='workspace root'); sp.add_argument('--costume')
+    sp.add_argument('--project'); _add_workspace_option(sp); sp.add_argument('--costume')
     sp.set_defaults(func=cmd_shared_validate)
     sp = sub.add_parser('doctor', help='read-only environment, tool, template, and source diagnostics')
     sp.add_argument('--config', help='optional config JSON to validate and use for source/tool resolution')
@@ -472,10 +490,10 @@ def build_parser():
     sp.add_argument('--json', action='store_true', help='print structured JSON report')
     sp.set_defaults(func=cmd_doctor)
     sp = sub.add_parser('cache-info', help='report workspace cache entries and apparent/allocated sizes (read-only)')
-    sp.add_argument('--workspace', help='workspace root')
+    _add_workspace_option(sp)
     sp.set_defaults(func=cmd_cache_info)
     sp = sub.add_parser('cache-prune', help='dry-run or explicitly delete regenerable workspace cache entries')
-    sp.add_argument('--workspace', help='workspace root')
+    _add_workspace_option(sp)
     prune_mode = sp.add_mutually_exclusive_group()
     prune_mode.add_argument('--dry-run', action='store_true', help='report candidates without deleting (default)')
     prune_mode.add_argument('--apply', action='store_true', help='actually delete selected cache entries')
@@ -483,7 +501,7 @@ def build_parser():
     sp.add_argument('--run-id', help='limit pruning to one run id')
     sp.set_defaults(func=cmd_cache_prune)
     sp = sub.add_parser('shared-upgrade', help='plan/apply/rollback shared code and shader payload upgrades')
-    sp.add_argument('--project'); sp.add_argument('--workspace', help='workspace root')
+    sp.add_argument('--project'); _add_workspace_option(sp)
     g = sp.add_mutually_exclusive_group()
     g.add_argument('--plan', dest='action', action='store_const', const='plan')
     g.add_argument('--apply', dest='action', action='store_const', const='apply')
@@ -498,21 +516,30 @@ def build_parser():
             args.backup = None
         return cmd_shared_upgrade(args)
     sp.set_defaults(func=_upgrade_action)
+    # Allow the global --defaults / --json-errors options after the subcommand too.
+    for child in sub.choices.values():
+        child.add_argument('--defaults', metavar='PATH', default=argparse.SUPPRESS,
+                           help='partial defaults override JSON (same as global --defaults)')
+        child.add_argument('--json-errors', action='store_true', default=argparse.SUPPRESS,
+                           help='on failure print one JSON error object to stdout and keep stderr quiet')
     return p
 
 def main(argv=None):
+    global _JSON_ERRORS
     p = build_parser(); args = p.parse_args(argv)
     override = getattr(args, 'defaults', None)
     previous = os.environ.get(DEFAULTS_ENV)
+    previous_json_errors = _JSON_ERRORS
+    _JSON_ERRORS = bool(getattr(args, 'json_errors', False))
     if override:
         os.environ[DEFAULTS_ENV] = str(_user_path(override))
     try:
         try:
             return args.func(args)
         except Exception as exc:
-            print(f'{getattr(args, "command", "character_pipeline")} failed: {exc}', file=sys.stderr)
-            return cli_exit_code(exc)
+            return _report_failure(getattr(args, 'command', 'character_pipeline'), exc)
     finally:
+        _JSON_ERRORS = previous_json_errors
         if override:
             if previous is None:
                 os.environ.pop(DEFAULTS_ENV, None)

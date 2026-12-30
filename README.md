@@ -67,15 +67,33 @@ python -m pip install --upgrade pip
 python -m pip install .   # provides .\.venv\Scripts\character_pipeline.exe; ./character_pipeline is bash-only
 ```
 
-Expected layout under the repo root:
+Expected layout under the repo root (both `<repo>/tools/character_pipeline` and standalone pipeline-root checkouts use the same layout below the checkout root):
 
 ```text
 tools\AssetStudioModCli\AssetStudioModCLI.exe   (all files from AssetStudioModCLI_net10_portable.zip)
 tools\blender-5.3.1-windows-x64\blender.exe
 models\<Character>\<Costume>\*.unity3d
 shaders\*.unity3d
-examples\windows\defaults.windows.json            (relative-path override template)
+examples\windows\defaults.windows.json                 (relative-path override for <repo>/tools/character_pipeline layout)
+examples\windows\defaults.standalone.windows.json      (relative-path override for standalone pipeline-root layout)
 ```
+
+An optional bootstrap script creates the venv, installs the package, downloads AssetStudioModCLI, and writes `%APPDATA%\character_pipeline\defaults.json` (it is non-destructive unless `-Force` is used). If PowerShell blocks scripts by default, invoke it with an execution-policy bypass:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
+# optional: -BlenderZip C:\path\blender-5.3.1-windows-x64.zip  or  -BlenderExe C:\path\blender.exe
+```
+
+For a standalone pipeline-root checkout (pipeline files at the checkout root, not under `tools/character_pipeline`), use the console script directly (AppData defaults) or the standalone example override; the shell wrapper is POSIX-only:
+
+```powershell
+$cp = '.\.venv\Scripts\character_pipeline.exe'
+& $cp doctor
+& $cp --defaults .\examples\windows\defaults.standalone.windows.json doctor
+```
+
+On POSIX standalone checkouts use `PYTHONPATH=src python3 -m character_pipeline ...` instead of `PYTHONPATH=tools/character_pipeline/src`.
 
 `tools.dotnet_root` is the directory containing `dotnet.exe` (usually `C:/Program Files/dotnet`), not the AssetStudio folder. For a repo-layout checkout, pass the relative example override:
 
@@ -97,7 +115,7 @@ $json = Get-Content .\examples\windows\defaults.windows.json -Raw
 [System.IO.File]::WriteAllText((Join-Path $dir 'defaults.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
 ```
 
-Use absolute paths in the `%APPDATA%` copy (relative paths in an override resolve against that override file's directory). An optional non-destructive bootstrap script is provided at `scripts\setup_windows.ps1` (`-Force` required to replace existing tools/defaults). `fbx_zlib_preload` is POSIX-only and is ignored on Windows. The `doctor` command is read-only and reports Python/platform, packaged templates, shared shader/source roots, AssetStudio, .NET 10 runtime, Blender, and optional `--config` validity (use `--json` for machine-readable output). See [`docs/configuration.md`](docs/configuration.md#windows-defaults-and-tool-resolution) and [`docs/workspace-and-commands.md`](docs/workspace-and-commands.md#doctor) for details.
+Use absolute paths in the `%APPDATA%` copy (relative paths in an override resolve against that override file's directory). `--defaults` is accepted before or after the subcommand (for example `character_pipeline doctor --defaults x.json`), and `--json-errors` routes command failures to a single JSON error object on stdout for scripts. An optional non-destructive bootstrap script is provided at `scripts\setup_windows.ps1` (`-Force` required to replace existing tools/defaults). `fbx_zlib_preload` is POSIX-only and is ignored on Windows. The `doctor` command is read-only and reports Python/platform, packaged templates, shared shader/source roots, AssetStudio, .NET 10 runtime, Blender, and optional `--config` validity (use `--json` for machine-readable output). See [`docs/configuration.md`](docs/configuration.md#windows-defaults-and-tool-resolution) and [`docs/workspace-and-commands.md`](docs/workspace-and-commands.md#doctor) for details.
 
 ## Documentation
 
@@ -112,8 +130,11 @@ Use absolute paths in the `%APPDATA%` copy (relative paths in an override resolv
 ```bash
 cd tools/character_pipeline
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s tests
+python3 -B scripts/run_tests.py          # portable runner with grouped skip summary
 
 python3 tools/character_pipeline/scripts/validate_workspace.py --workspace workspace
 ```
+
+The test suite leaves the checkout clean (no repo-local `workspace/` pollution); fixture-dependent tests skip with a reason on a fresh clone. See [`tests/README.md`](tests/README.md) and [`tests/fixtures/README.md`](tests/fixtures/README.md).
 
 Unity Editor import/compile/runtime, validator, and visual checks remain `NOT_TESTED`/`REQUIRES_MANUAL_REVIEW` in this container until externally verified.
