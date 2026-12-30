@@ -2,6 +2,8 @@
 
 ## One-step add (M15)
 
+**Layout note:** examples use `PYTHONPATH=tools/character_pipeline/src` for the historical repo layout; in a standalone pipeline-root checkout use `PYTHONPATH=src python3 -m character_pipeline ...` (PowerShell: `$env:PYTHONPATH='src'; python -m character_pipeline ...`) or the installed console script. `configs/` is optional/local and may not be present.
+
 The recommended entry point for a new costume is `add`. It detects the source profile, drafts/verifies the config, shows decisions, asks for confirmation (and separate approval for inferred texture bindings), saves the approved config outside the target project, then either syncs into the shared Unity project or exports Unity assets into an existing Unity project.
 
 ```bash

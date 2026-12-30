@@ -1,5 +1,7 @@
 # Shared Unity project (M14)
 
+**Layout note:** examples use `PYTHONPATH=tools/character_pipeline/src` for the historical repo layout; in a standalone pipeline-root checkout use `PYTHONPATH=src python3 -m character_pipeline ...` or the installed console script (`.\.venv\Scripts\character_pipeline.exe` on Windows).
+
 One Unity project holds all costumes under `Assets/Characters/<shared_id>/` with one shared copy of runtime, editor and shader code under `Assets/CharacterPipeline/` (`Runtime/`, `Editor/`, `Shaders/`, shared prototype ground under `Resources/`).
 
 ```bash

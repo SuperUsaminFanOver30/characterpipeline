@@ -190,7 +190,11 @@ class SourceSnapshotTests(unittest.TestCase):
             self.assertTrue((final / SP.SOURCE_SNAPSHOT_FILENAME).is_file())
             self.assertTrue((final / 'stages/02_analysis/dumps/character/b1/asset@1.json').is_file())
             rewritten_report = (final / 'stages/01_discovery/extract_character.json').read_text()
-            self.assertIn(str(final), rewritten_report)
+            report_data = json.loads(rewritten_report)
+            rewritten_path = report_data['results'][0]['output_path']
+            self.assertIn(str(final), rewritten_path)
+            self.assertNotIn(str(staging), rewritten_path)
+            self.assertNotIn(json.dumps(str(staging))[1:-1], rewritten_report)
             self.assertNotIn(str(staging), rewritten_report)
             rewritten_log = (final / 'logs/01_discovery/inspect_character.log').read_text()
             self.assertIn(str(final), rewritten_log)

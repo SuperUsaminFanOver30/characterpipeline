@@ -3,15 +3,19 @@
 # and writes a UTF-8 (no BOM) user defaults override if none exists.
 # If PowerShell blocks the script, run:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
+# Options: -BlenderZip <zip> | -BlenderExe <path> | -SkipBlender | -BlenderUrl <url> | -ExpectedBlenderSha256 <hex>
 [CmdletBinding()]
 param(
     [switch]$Force,
     [switch]$SkipAssetStudio,
     [switch]$SkipInstall,
     [switch]$SkipDefaults,
+    [switch]$SkipBlender,
     [string]$DotnetRoot = 'C:\Program Files\dotnet',
     [string]$BlenderExe = '',
     [string]$BlenderZip = '',
+    [string]$BlenderUrl = 'https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip',
+    [string]$ExpectedBlenderSha256 = '7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005',
     [string]$ExpectedAssetStudioSha256 = ''
 )
 
@@ -63,22 +67,71 @@ if (-not $SkipAssetStudio) {
 }
 
 $BlenderDir = Join-Path $ToolsDir 'blender-5.3.1-windows-x64'
-$BlenderPath = if ($BlenderExe) { [System.IO.Path]::GetFullPath($BlenderExe) } else { Join-Path $BlenderDir 'blender.exe' }
-if ($BlenderZip) {
-    if (-not (Test-Path $BlenderZip)) { throw "Blender zip not found: $BlenderZip" }
-    if ((Test-Path $BlenderPath) -and (-not $Force)) {
-        Write-Host "Keeping existing Blender at $BlenderPath (use -Force to replace)."
-    } else {
-        if (Test-Path $BlenderDir) { Remove-Item -Recurse -Force $BlenderDir }
-        New-Item -ItemType Directory -Force -Path $BlenderDir | Out-Null
-        Expand-Archive -Path $BlenderZip -DestinationPath $BlenderDir -Force
-        Write-Host "Extracted Blender archive to $BlenderDir"
+$BlenderExePath = Join-Path $BlenderDir 'blender.exe'
+$BlenderPath = if ($BlenderExe) { [System.IO.Path]::GetFullPath($BlenderExe) } else { $BlenderExePath }
+$BlenderShaExplicit = $PSBoundParameters.ContainsKey('ExpectedBlenderSha256')
+
+function Expand-BlenderArchive {
+    param([string]$ZipPath, [string]$Destination)
+    if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination }
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    Expand-Archive -Path $ZipPath -DestinationPath $Destination -Force
+    $ExpectedExe = Join-Path $Destination 'blender.exe'
+    if (-not (Test-Path $ExpectedExe)) {
+        $Nested = Get-ChildItem -Path $Destination -Filter 'blender.exe' -Recurse -File -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -First 1
+        if ($Nested) {
+            $InnerDir = Split-Path -Parent $Nested.FullName
+            if ($InnerDir -ne $Destination) {
+                Write-Host "Flattening nested Blender archive directory: $InnerDir"
+                Get-ChildItem -LiteralPath $InnerDir -Force | ForEach-Object {
+                    Move-Item -LiteralPath $_.FullName -Destination (Join-Path $Destination $_.Name) -Force
+                }
+                if ((Split-Path -Parent $InnerDir) -eq $Destination) {
+                    Remove-Item -LiteralPath $InnerDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+    if (-not (Test-Path $ExpectedExe)) {
+        throw "Blender executable not found after extracting ${ZipPath} to $Destination"
+    }
+}
+
+if (-not $SkipBlender -and -not $BlenderExe) {
+    $DownloadedBlender = $false
+    if (-not $BlenderZip) {
+        if ((Test-Path $BlenderExePath) -and (-not $Force)) {
+            Write-Host "Keeping existing Blender at $BlenderExePath (use -Force to replace)."
+        } else {
+            $BlenderZip = Join-Path $env:TEMP "blender-5.3.1-windows-x64.zip"
+            Write-Host "Downloading $BlenderUrl"
+            Invoke-WebRequest -Uri $BlenderUrl -OutFile $BlenderZip
+            $DownloadedBlender = $true
+        }
+    }
+    if ($BlenderZip) {
+        if (-not (Test-Path $BlenderZip)) { throw "Blender zip not found: $BlenderZip" }
+        if ((Test-Path $BlenderExePath) -and (-not $Force) -and (-not $DownloadedBlender)) {
+            Write-Host "Keeping existing Blender at $BlenderExePath (use -Force to replace)."
+        } else {
+            $VerifyBlenderSha = $DownloadedBlender -or $BlenderShaExplicit
+            if ($VerifyBlenderSha -and $ExpectedBlenderSha256) {
+                $ActualBlender = (Get-FileHash -Algorithm SHA256 -Path $BlenderZip).Hash.ToLowerInvariant()
+                if ($ActualBlender -ne $ExpectedBlenderSha256.ToLowerInvariant()) {
+                    throw "Blender SHA-256 mismatch: expected $ExpectedBlenderSha256, got $ActualBlender"
+                }
+                Write-Host "Verified Blender SHA-256 $ActualBlender"
+            }
+            Expand-BlenderArchive -ZipPath $BlenderZip -Destination $BlenderDir
+            Write-Host "Extracted Blender archive to $BlenderDir"
+        }
     }
 }
 if (-not (Test-Path $BlenderPath)) {
     Write-Host "Blender 5.3.1 not found at $BlenderPath."
     Write-Host "Download Blender 5.3.1 for Windows x64 and place blender.exe at $BlenderPath,"
-    Write-Host "or pass -BlenderZip <zip> / -BlenderExe <path>, or set blender.primary_executable in your defaults override."
+    Write-Host "or pass -BlenderZip <zip> / -BlenderExe <path> / -SkipBlender / -BlenderUrl <url>, or set blender.primary_executable in your defaults override."
 }
 
 $VenvDir = Join-Path $RepoRoot '.venv'

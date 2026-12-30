@@ -18,7 +18,7 @@ tools/character_pipeline/                  (or standalone pipeline root)
   src/character_pipeline/resources/
                                            packaged defaults.json + runtime templates (shaders, C# controller/editor,
                                            Blender helpers, Unity scene/FBX meta templates, unity_project template)
-  configs/                                 checked-in versioned costume configs (Kamiya Nao, Abe Nana, Moroboshi Kirari, Takamori Aiko)
+  configs/                                 optional/local costume configs (repo-layout checkouts may include checked-in configs; standalone/local checkouts may have no configs/ directory)
   tests/                                   unit + negative regression tests; tests/fixtures/ is local-only (README committed)
   scripts/validate_workspace.py            read-only workspace config/shared/export validation
   scripts/setup_windows.ps1                optional non-destructive Windows bootstrap
@@ -32,19 +32,24 @@ Runtime defaults/templates are loaded from packaged resources through `importlib
 
 The CLI is packaged with its bundled inspector and runtime resources, and works from a source checkout or standalone copied pipeline directory. `pip install .` installs the `character_pipeline` entry point. User defaults can override external tools and shared shader locations without editing installed files; see [`docs/configuration.md`](docs/configuration.md) for packaging, path resolution, defaults precedence, configuration rules, and texture-binding policy.
 
+**Layout note for commands:** examples below use the historical `<repo>/tools/character_pipeline` repo layout. If your checkout root *is* the pipeline directory (standalone layout), run commands from that root with either `PYTHONPATH=src python3 -m character_pipeline ...` (PowerShell: `$env:PYTHONPATH='src'; python -m character_pipeline ...`) or the installed console script (`.\.venv\Scripts\character_pipeline.exe ...` on Windows). `configs/` is optional/local and may not exist in a standalone checkout; create a config with `init-config` or pass your own `<config.json>` path.
+
 ```bash
+# repo layout: prefix PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline
+# standalone layout: cd <pipeline-root>; prefix PYTHONPATH=src python3 -m character_pipeline
+# (or use the installed character_pipeline / .venv\Scripts\character_pipeline.exe console script)
+
 # one-step add into a shared project or exported asset folder
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline add "models/<Character>/<Costume>" \
+PYTHONPATH=src python3 -m character_pipeline add "models/<Character>/<Costume>" \
   --project <shared_project> --yes
 
 # one-step batch add: continues after per-source failures
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline add-batch \
+PYTHONPATH=src python3 -m character_pipeline add-batch \
   "models/<CharacterA>/<CostumeA>" "models/<CharacterB>/<CostumeB>" \
   --project <shared_project> --yes
 
-# dry-run plan
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline plan \
-  --config tools/character_pipeline/configs/abe_nana_usamin_the_secret.json
+# dry-run plan (use a config created by init-config or supplied locally; configs/ is optional)
+PYTHONPATH=src python3 -m character_pipeline plan --config <config.json>
 ```
 
 See the documentation index below for the full command reference, workspaces, stages, shared-project operations, and cache maintenance.
@@ -83,6 +88,8 @@ An optional bootstrap script creates the venv, installs the package, downloads A
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
 # optional: -BlenderZip C:\path\blender-5.3.1-windows-x64.zip  or  -BlenderExe C:\path\blender.exe
+# missing Blender is downloaded from the pinned Blender 5.3.1 URL and SHA-256 verified unless -SkipBlender is passed;
+# archives with the official top-level blender-5.3.1-windows-x64/ folder are flattened automatically
 ```
 
 For a standalone pipeline-root checkout (pipeline files at the checkout root, not under `tools/character_pipeline`), use the console script directly (AppData defaults) or the standalone example override; the shell wrapper is POSIX-only:

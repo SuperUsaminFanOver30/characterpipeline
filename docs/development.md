@@ -31,9 +31,12 @@ Generated GUIDs are deterministic hashes of asset paths/config seeds; no timesta
 M8.1 fixes report serialization of Python sets in Blender export settings: `src/character_pipeline/resources/templates/blender/report_utils.py` emits sorted lists (`export_settings.object_types` is `['ARMATURE', 'MESH']`) instead of hash-seed-dependent `str(set)` output. `pipeline_code` fingerprinting also ignores generated `__pycache__`/`.pyc` artifacts.
 
 ```bash
+# Repo layout (<repo>/tools/character_pipeline):
 PYTHONPATH=tools/character_pipeline/src python3 -m unittest discover -s tools/character_pipeline/tests -v
-# or with skip-reason summary (portable across POSIX/Windows):
 python tools/character_pipeline/scripts/run_tests.py
+# Standalone pipeline-root checkout (run from the pipeline directory):
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+python scripts/run_tests.py
 ```
 
 From `tools/character_pipeline` the deterministic test command is:
