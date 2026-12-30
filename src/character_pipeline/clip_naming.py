@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import source_anim as A
 from . import source_geom as G
+from .util import read_json
 
 CLIP_NAME_SOURCES = (
     'source_name',
@@ -199,7 +200,7 @@ def dumps_have_duplicate_clip_names(dumps_root: Path) -> bool:
     counts = collections.defaultdict(collections.Counter)
     for p in sorted(root.rglob('*.json')):
         try:
-            data = json.loads(p.read_text(encoding='utf-8'))
+            data = read_json(p)
         except Exception:
             continue
         if not isinstance(data, dict) or not A.is_clip(data):

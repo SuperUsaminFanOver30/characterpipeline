@@ -31,7 +31,8 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
                             bundle_hashes: dict, work_dir_note: str | None = None,
                             variant_profile: str = 'standard',
                             enabled_variants: list[str] | None = None,
-                            clip_reference: dict | None = None) -> tuple[dict, dict]:
+                            clip_reference: dict | None = None,
+                            forbidden_tokens: list[str] | None = None) -> tuple[dict, dict]:
     """Derive a draft config and report from an existing fresh extraction/jsonDump tree."""
     if variant_profile not in ('standard', 'hq-only'):
         _fail(f'unknown variant_profile {variant_profile!r}')
@@ -1032,17 +1033,31 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
                         rule='<assets_root>/Resources|Prefabs|Scripts/<controller_class>.cs|Editor/<builder_class>.cs')
 
     # Forbidden tokens: derive from all other known characters (models/source folders and existing configs).
-    forbidden_tokens, forbidden_origins = derive_forbidden_tokens_for_target({
-        'name': character_name, 'slug': character_slug, 'character_id': char_id})
-    forbidden_placeholder_used = False
-    if not forbidden_tokens:
-        forbidden_tokens = ['__REQUIRES_HUMAN_REVIEW_FORBIDDEN_TOKENS__']
-        forbidden_placeholder_used = True
-        forbidden_origin = 'human_choice'
-        forbidden_rule = 'no other known characters found; placeholder must be replaced by a person'
+    if forbidden_tokens is not None:
+        cleaned_tokens = []
+        for token in forbidden_tokens:
+            if not isinstance(token, str) or not token.strip():
+                _fail('forbidden_tokens entries must be non-empty strings')
+            cleaned_tokens.append(token.strip())
+        forbidden_tokens = list(dict.fromkeys(cleaned_tokens))
+        if not forbidden_tokens:
+            _fail('forbidden_tokens override must contain at least one token')
+        forbidden_origins = {token: ['cli_forbidden_token'] for token in forbidden_tokens}
+        forbidden_placeholder_used = False
+        forbidden_origin = 'cli_forbidden_token'
+        forbidden_rule = 'explicit human-reviewed forbidden tokens supplied on the command line'
     else:
-        forbidden_origin = 'derived_known_characters'
-        forbidden_rule = 'derived union of identifiers from other known characters/costumes (models/source folders and existing configs, target excluded); review list and override if deployment needs more tokens'
+        forbidden_tokens, forbidden_origins = derive_forbidden_tokens_for_target({
+            'name': character_name, 'slug': character_slug, 'character_id': char_id})
+        forbidden_placeholder_used = False
+        if not forbidden_tokens:
+            forbidden_tokens = ['__REQUIRES_HUMAN_REVIEW_FORBIDDEN_TOKENS__']
+            forbidden_placeholder_used = True
+            forbidden_origin = 'human_choice'
+            forbidden_rule = 'no other known characters found; placeholder must be replaced by a person'
+        else:
+            forbidden_origin = 'derived_known_characters'
+            forbidden_rule = 'derived union of identifiers from other known characters/costumes (models/source folders and existing configs, target excluded); review list and override if deployment needs more tokens'
     forbidden_key = prov.add_source(
         f'forbidden_tokens:{run_name}',
         extra={'target_character': character_name, 'target_character_id': char_id,

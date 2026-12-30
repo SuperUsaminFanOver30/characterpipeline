@@ -47,6 +47,23 @@ class ValidateWorkspaceScriptSmokeTests(unittest.TestCase):
             self.assertEqual(payload['shared_project']['passed'], 9)
             self.assertEqual(payload['shared_project']['total'], 9)
 
+    def test_validate_workspace_ignores_default_draft_and_report_artifacts(self):
+        script = PIPELINE_DIR / 'scripts/validate_workspace.py'
+        with tempfile.TemporaryDirectory(prefix='p2_ws_drafts_') as td:
+            ws = Path(td) / 'workspace'
+            costume_cfg = ws / 'configs' / 'costume_x'
+            costume_cfg.mkdir(parents=True)
+            (costume_cfg / 'draft.json').write_text(json.dumps({'placeholder': True}), encoding='utf-8')
+            (costume_cfg / 'draft.report.json').write_text(json.dumps({'status': 'PASSED'}), encoding='utf-8')
+            res = subprocess.run(
+                [sys.executable, '-B', str(script), '--workspace', str(ws)],
+                capture_output=True, text=True, timeout=120,
+                env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            payload = json.loads(res.stdout)
+            self.assertEqual(payload['status'], 'PASSED')
+            self.assertEqual(payload['configs'], {})
+
     def test_packaged_resources_do_not_depend_on_source_symlinks(self):
         resources = resource_path()
         controller = templates_root() / 'shared/runtime/CharacterPrototypeController.cs'

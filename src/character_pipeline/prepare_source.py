@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from .cg_common import InitConfigError, _rel
-from .util import (ROOT, extract_warning_lines, prepare_selected_source, read_json, resolve_config_path,
+from .util import (ROOT, extract_warning_lines, prepare_selected_source, read_json, resolve_config_path, cleanup_tempdir,
                    run_command as _default_run_command, source_needs_clean_selection)
 from .inspector_runtime import inspector_command, inspector_env
 
@@ -52,7 +52,7 @@ def _prepare_extraction_and_dumps(source_abs: Path, work_dir: Path,
     try:
         if selected_names != all_names or source_needs_clean_selection(source_abs, selected_names):
             selection_dir = stage01 if stage_cache else work_dir
-            selection_ctx = tempfile.TemporaryDirectory(prefix='character_pipeline_select_', dir=selection_dir)
+            selection_ctx = tempfile.TemporaryDirectory(prefix='character_pipeline_select_', dir=selection_dir, ignore_cleanup_errors=True)
             extract_input = prepare_selected_source(
                 source_abs, selected_names, Path(selection_ctx.name) / 'selected_source')
         if stage_cache:
@@ -74,7 +74,7 @@ def _prepare_extraction_and_dumps(source_abs: Path, work_dir: Path,
                 raise InitConfigError(f'source bundle extraction failed for {_rel(source_abs)}: exit {r["exit_code"]}')
     finally:
         if selection_ctx is not None:
-            selection_ctx.cleanup()
+            cleanup_tempdir(selection_ctx)
     asset = resolve_config_path(tools['assetstudio_executable'], legacy_root=ROOT)
     env_as = {'DOTNET_ROOT': str(resolve_config_path(tools['dotnet_root'], legacy_root=ROOT))}
     for name in selected_names:

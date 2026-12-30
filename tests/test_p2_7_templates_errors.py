@@ -123,6 +123,14 @@ class ExceptionExitCodeTests(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn('config not found', err.getvalue())
 
+    def test_forbidden_token_option_is_available_on_config_generating_commands(self):
+        parser = cli.build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+        for command in ('init-config', 'add', 'add-batch'):
+            sp = choices[command]
+            opt_strings = {opt for action in sp._actions for opt in action.option_strings}
+            self.assertIn('--forbidden-token', opt_strings, command)
+
     def test_cli_help_documents_exit_codes_and_init_config_help_defaults_precedence(self):
         parser = cli.build_parser()
         help_text = parser.format_help()

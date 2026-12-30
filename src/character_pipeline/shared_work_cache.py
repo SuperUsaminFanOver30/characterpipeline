@@ -8,7 +8,8 @@ from pathlib import Path
 
 from . import fingerprint as FP
 from .config import configured_variants
-from .util import ROOT, resolve_config_source_root, json_hash, read_json, sha256_file, write_json, pipeline_source_dir
+from .util import (ROOT, resolve_config_source_root, json_hash, read_json, sha256_file, write_json,
+                   pipeline_source_dir, read_text_path, write_text_path, remove_tree)
 from .shared_common import (CANDIDATE_WORK_PROFILE, CANDIDATE_WORK_STAGES,
                             SOURCE_SNAPSHOT_FILENAME, SOURCE_SNAPSHOT_SCHEMA_VERSION,
                             SharedProjectError, WORK_CACHE_SCHEMA_VERSION)
@@ -80,7 +81,7 @@ def _clear_seeded_candidate_outputs(work_dir: Path):
     for rel in ('stages/03_geometry', 'stages/04_materials', 'stages/05_animation'):
         p = work_dir / rel
         if p.exists():
-            shutil.rmtree(p)
+            remove_tree(p)
     for rel in ('stages/01_discovery/discovery.json', 'stages/01_discovery/status.json',
                 'stages/02_analysis/analysis.json', 'stages/02_analysis/status.json',
                 'stages_cache.json'):
@@ -118,14 +119,14 @@ def promote_source_snapshot(staging_work_dir: Path, final_work_dir: Path):
         if child == staging or child in staging_parents:
             continue
         if child.is_dir() and not child.is_symlink():
-            shutil.rmtree(child)
+            remove_tree(child)
         else:
             child.unlink()
     for child in list(staging.iterdir()):
         dest = final / child.name
         if dest.exists():
             if dest.is_dir() and not dest.is_symlink():
-                shutil.rmtree(dest)
+                remove_tree(dest)
             else:
                 dest.unlink()
         shutil.move(str(child), str(dest))
@@ -140,12 +141,12 @@ def promote_source_snapshot(staging_work_dir: Path, final_work_dir: Path):
             if not p.is_file() or p.suffix.lower() not in ('.json', '.log', '.txt'):
                 continue
             try:
-                text = p.read_text(encoding='utf-8')
+                text = read_text_path(p, encoding='utf-8')
             except (UnicodeDecodeError, OSError):
                 continue
             updated = _rewrite_embedded_paths(text, old_prefix, new_prefix)
             if updated != text:
-                p.write_text(updated, encoding='utf-8')
+                write_text_path(p, updated, encoding='utf-8')
 
 
 def _stage_code_hash(*rel_paths: str) -> str:
@@ -392,7 +393,7 @@ def _prepare_work(cfg: dict, work_dir: Path, *, reuse: bool = True) -> dict:
         elif seeded:
             _clear_seeded_candidate_outputs(work_dir)
         else:
-            shutil.rmtree(work_dir)
+            remove_tree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     ctx = StageContext(cfg, work_dir, work_profile=CANDIDATE_WORK_PROFILE,
                        source_snapshot_seeded=seeded)
@@ -426,7 +427,7 @@ def _prepare_work(cfg: dict, work_dir: Path, *, reuse: bool = True) -> dict:
         else:
             sdir = ctx.stage_dir(sid)
             if sdir.exists():
-                shutil.rmtree(sdir)
+                remove_tree(sdir)
             sdir.mkdir(parents=True, exist_ok=True)
         _write_stage_traceback(ctx, sid, clear=True)
         mod = _stage_module(sid)

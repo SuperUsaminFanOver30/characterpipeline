@@ -5,6 +5,62 @@ from pathlib import Path
 
 IS_WINDOWS = os.name == 'nt'
 
+
+def _windows_extended_path_str(path_str: str) -> str:
+    r"""Return a Windows extended-length path string (\\?\...) for long-path APIs."""
+    s = str(path_str)
+    if s.startswith('\\\\?\\') or s.startswith('\\\\.\\'):
+        return s
+    if s.startswith('\\\\'):
+        return '\\\\?\\UNC\\' + s.lstrip('\\')
+    return '\\\\?\\' + s
+
+
+def extended_path(path) -> str:
+    """Normalize a path for OS calls, using Windows extended-length prefix when needed."""
+    s = os.fspath(path)
+    if not IS_WINDOWS:
+        return s
+    if s.startswith('\\\\?\\') or s.startswith('\\\\.\\'):
+        return s
+    if not os.path.isabs(s):
+        s = os.path.abspath(s)
+    return _windows_extended_path_str(s)
+
+
+def path_for_io(path) -> Path:
+    """Return a Path suitable for Python file APIs (extended prefix for long Windows paths)."""
+    p = Path(path)
+    if IS_WINDOWS and len(str(p)) >= 240:
+        return Path(extended_path(p))
+    return p
+
+
+def read_text_path(path, encoding: str = 'utf-8') -> str:
+    return path_for_io(path).read_text(encoding=encoding)
+
+
+def write_text_path(path, text: str, encoding: str = 'utf-8') -> None:
+    path_for_io(path).write_text(text, encoding=encoding)
+
+
+def remove_tree(path, *, ignore_errors: bool = False) -> None:
+    shutil.rmtree(extended_path(path), ignore_errors=ignore_errors)
+
+
+def cleanup_tempdir(obj) -> None:
+    """Best-effort cleanup of a TemporaryDirectory without masking active errors."""
+    if obj is None:
+        return
+    try:
+        remove_tree(obj.name, ignore_errors=True)
+    except Exception:
+        pass
+    try:
+        obj.cleanup()
+    except Exception:
+        pass
+
 def _detect_repo_root() -> Path | None:
     here = Path(__file__).resolve()
     # Historical source checkout layout: <repo>/tools/character_pipeline/...
@@ -307,7 +363,7 @@ def prepare_selected_source(source_root: Path, bundle_names, selection_dir: Path
         return root
     selection_dir = Path(selection_dir)
     if selection_dir.exists():
-        shutil.rmtree(selection_dir)
+        remove_tree(selection_dir)
     selection_dir.mkdir(parents=True)
     for name in names:
         src = root / name
@@ -323,7 +379,7 @@ def sha256_bytes(data: bytes) -> str:
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
-    with Path(path).open("rb") as f:
+    with path_for_io(path).open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
@@ -345,7 +401,7 @@ def read_json(path: Path):
     raw_path = Path(path)
     for attempt in range(READ_RETRY_ATTEMPTS):
         try:
-            return json.loads(raw_path.read_text(encoding="utf-8-sig"))
+            return json.loads(read_text_path(raw_path, encoding="utf-8-sig"))
         except OSError as exc:
             if attempt + 1 >= READ_RETRY_ATTEMPTS or not _is_replace_retryable(exc):
                 raise
@@ -364,10 +420,11 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
     try:
-        tmp.write_bytes(data)
+        with open(extended_path(tmp), 'wb') as fh:
+            fh.write(data)
         for attempt in range(ATOMIC_REPLACE_ATTEMPTS):
             try:
-                os.replace(tmp, path)
+                os.replace(extended_path(tmp), extended_path(path))
                 break
             except OSError as exc:
                 if attempt + 1 >= ATOMIC_REPLACE_ATTEMPTS or not _is_replace_retryable(exc):
@@ -375,8 +432,7 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
                 _retry_sleep(attempt, ATOMIC_REPLACE_BACKOFF_SECONDS)
     finally:
         try:
-            if tmp.exists():
-                tmp.unlink()
+            os.unlink(extended_path(tmp))
         except OSError:
             pass
 
@@ -387,7 +443,7 @@ def write_json(path: Path, value, *, sort_keys=True) -> None:
 
 def write_text(path: Path, text: str) -> None:
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    write_text_path(path, text, encoding="utf-8")
 
 def stable_guid(seed: str, name: str) -> str:
     return hashlib.md5(f"{seed}::{name}".encode("utf-8")).hexdigest()

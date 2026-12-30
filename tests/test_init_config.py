@@ -19,6 +19,7 @@ from character_pipeline.config_generator import (
     derive_forbidden_tokens_for_target,
 )
 from character_pipeline import config as config_mod
+from character_pipeline.config import find_unresolved_human_review
 from character_pipeline.cli import main as cli_main
 
 
@@ -341,6 +342,22 @@ class InitConfigDerivationTests(unittest.TestCase):
                 extracted_root=self.extracted, dumps_root=self.dumps,
                 shared_shader_dir=empty_shared)
             self.assertEqual(ver['status'], 'PASSED')
+
+    def test_forbidden_tokens_override_clears_placeholder_and_marks_origin(self):
+        draft, report = derive_draft_from_dumps(
+            source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+            shared_shader_dir=self.shared, shared_shader_count=0,
+            bundle_hashes=self.hashes,
+            forbidden_tokens=['KamiyaNao', 'TakamoriAiko', 'KamiyaNao'])
+        self.assertEqual(draft['validation']['forbidden_tokens'], ['KamiyaNao', 'TakamoriAiko'])
+        self.assertEqual(report['effective_config']['validation']['forbidden_tokens'],
+                         ['KamiyaNao', 'TakamoriAiko'])
+        review = report['forbidden_tokens_review']
+        self.assertFalse(review['placeholder_used'])
+        self.assertEqual(review['tokens'], ['KamiyaNao', 'TakamoriAiko'])
+        self.assertEqual(review['origins']['KamiyaNao'], ['cli_forbidden_token'])
+        self.assertFalse(find_unresolved_human_review(report['effective_config']))
+        config_mod.validate_config(report['effective_config'])
 
     def test_ambiguous_bundle_fixture_fails_before_guessing(self):
         with tempfile.TemporaryDirectory() as td:

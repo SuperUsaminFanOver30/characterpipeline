@@ -11,7 +11,8 @@ from .config import load_defaults, validate_config
 from .derive_draft import derive_draft_from_dumps
 from .prepare_source import WORK_LAYOUT_INIT, WORK_LAYOUT_STAGE_CACHE, _prepare_extraction_and_dumps
 from .source_profiles import _parse_head_identity, plan_source_bundle_set
-from .util import ROOT, ensure_workspace, resolve_config_path, resolve_user_path, workspace_root, write_json
+from .util import (ROOT, ensure_workspace, resolve_config_path, resolve_user_path, workspace_root,
+                   write_json, cleanup_tempdir)
 from .verify_draft import verify_draft_independent
 from . import clip_naming
 from . import source_geom as G
@@ -41,7 +42,7 @@ def _prepare_working_costume_clip_reference(source_abs: Path, char_id: str, work
                     heads.append(p)
         if not heads:
             continue
-        ref_tmp = tempfile.TemporaryDirectory(prefix='clip_naming_ref_', dir=work_dir)
+        ref_tmp = tempfile.TemporaryDirectory(prefix='clip_naming_ref_', dir=work_dir, ignore_cleanup_errors=True)
         try:
             ref_wd = Path(ref_tmp.name)
             head = heads[0]
@@ -54,13 +55,13 @@ def _prepare_working_costume_clip_reference(source_abs: Path, char_id: str, work
             reference = clip_naming.reference_from_bundle(bundle, _rel(sibling))
             return reference, ref_tmp
         except Exception:
-            ref_tmp.cleanup()
+            cleanup_tempdir(ref_tmp)
             continue
     return None, None
 
 def init_config(source, output=None, *, report=None, work_dir=None, shared_shader_root=None, variant_profile='standard',
                 enabled_variants=None, workspace=None, run_id='init_config', work_layout=WORK_LAYOUT_INIT,
-                prepare_fn=None) -> dict:
+                prepare_fn=None, forbidden_tokens=None) -> dict:
     preparer = prepare_fn or _prepare_extraction_and_dumps
     if variant_profile not in ('standard', 'hq-only'):
         raise InitConfigError(f'unknown variant_profile {variant_profile!r}')
@@ -130,7 +131,7 @@ def init_config(source, output=None, *, report=None, work_dir=None, shared_shade
             # Place transient extraction/dump work on the destination config filesystem,
             # never on default RAM-backed /tmp tmpfs.
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_obj = tempfile.TemporaryDirectory(prefix='character_pipeline_init_config_', dir=output_path.parent)
+            tmp_obj = tempfile.TemporaryDirectory(prefix='character_pipeline_init_config_', dir=output_path.parent, ignore_cleanup_errors=True)
             wd = Path(tmp_obj.name)
             work_info = 'transient temporary directory (removed after init-config)'
     else:
@@ -168,7 +169,7 @@ def init_config(source, output=None, *, report=None, work_dir=None, shared_shade
             shared_shader_dir=shared_root, shared_shader_count=len(shared_bundles),
             bundle_hashes=bundle_hashes, work_dir_note=work_info,
             variant_profile=variant_profile, enabled_variants=enabled_variants,
-            clip_reference=clip_reference)
+            clip_reference=clip_reference, forbidden_tokens=forbidden_tokens)
         effective = report_data['effective_config']
         # Independent verification of raw source facts before any output is written.
         ver = verify_draft_independent(effective, source_abs=source_abs, extracted_root=extracted,

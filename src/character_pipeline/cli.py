@@ -152,7 +152,8 @@ def cmd_init_config(args):
                              shared_shader_root=_user_path(args.shared_shader_root),
                              variant_profile=getattr(args, 'variant_profile', 'standard'),
                              workspace=getattr(args, 'workspace', None),
-                             run_id=getattr(args, 'run_id', 'init_config'))
+                             run_id=getattr(args, 'run_id', 'init_config'),
+                             forbidden_tokens=list(getattr(args, 'forbidden_token', None) or []) or None)
     except Exception as exc:
         return _report_failure('init-config', exc)
     payload = {'status': report.get('status'), 'output_config': report.get('output_config'),
@@ -240,6 +241,7 @@ def cmd_add(args):
             work_dir=_user_path(args.work_dir), config_out=_user_path(args.config_out),
             report_out=_user_path(args.report_out),
             workspace=args.workspace, run_id=getattr(args, 'run_id', None),
+            forbidden_tokens=list(getattr(args, 'forbidden_token', None) or []) or None,
         )
     except Exception as exc:
         return _report_failure('add', exc)
@@ -302,6 +304,7 @@ def cmd_add_batch(args):
                 allow_urp_hdrp=args.allow_urp_hdrp,
                 approve_shader_upgrade=args.approve_shared_shader_upgrade,
                 workspace=args.workspace, run_id=getattr(args, 'run_id', None),
+                forbidden_tokens=list(getattr(args, 'forbidden_token', None) or []) or None,
             )
             results.append(_add_batch_entry(source_path, rep))
         except M15Error as exc:
@@ -420,6 +423,8 @@ def build_parser():
     sp.add_argument('--shared-shader-root', default=None, help='shared shader library root (default: source.shared_shader_root from defaults override/user config, falling back to <repo>/shaders)')
     sp.add_argument('--variant-profile', choices=['standard', 'hq-only'], default='standard',
                     help='source variant template profile: standard (Base+HQ 11-bundle template) or explicit hq-only (9-bundle HQ-only package; no Base coverage)')
+    sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
+                    help='explicit human-reviewed forbidden token to use instead of derived/placeholder list (repeatable)')
     sp.set_defaults(func=cmd_init_config)
     # M14 shared Unity project commands
     sp = sub.add_parser('add', help='one-step add a costume: detect profile, draft config, confirm, sync or export')
@@ -438,6 +443,8 @@ def build_parser():
     sp.add_argument('--allow-urp-hdrp', action='store_true', help='explicit override allowing export/sync into URP/HDRP/unknown SRP target with Built-in shaders')
     sp.add_argument('--approve-shared-shader-upgrade', action='store_true',
                     help='approve upgrading differing shared export shader files and validating all exported costumes')
+    sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
+                    help='explicit human-reviewed forbidden token for generated config (repeatable; resolves placeholder on single-costume workspaces)')
     sp.add_argument('--work-dir', help='isolated per-costume work directory (outside target project)')
     sp.add_argument('--config-out', help='approved config path (default: outside target project)')
     sp.add_argument('--report-out', help='optional JSON report output path outside target project')
@@ -461,6 +468,8 @@ def build_parser():
     sp.add_argument('--allow-urp-hdrp', action='store_true', help='explicit override allowing export/sync into URP/HDRP/unknown SRP target with Built-in shaders')
     sp.add_argument('--approve-shared-shader-upgrade', action='store_true',
                     help='approve upgrading differing shared export shader files and validating all exported costumes')
+    sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
+                    help='explicit human-reviewed forbidden token for generated configs (repeatable)')
     sp.set_defaults(func=cmd_add_batch)
     sp = sub.add_parser('shared-init', help='initialize one shared Unity project for multiple costumes')
     sp.add_argument('--project')

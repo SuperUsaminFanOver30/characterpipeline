@@ -129,6 +129,26 @@ class WindowsDefaultsTests(unittest.TestCase):
             self.assertIn('packaged shader templates', shared['detail'])
             self.assertTrue(report['ok'])
 
+    def test_windows_extended_path_helpers_build_long_path_prefixes(self):
+        self.assertEqual(util._windows_extended_path_str(r'C:\very\long\path'),
+                         '\\\\?\\C:\\very\\long\\path')
+        self.assertEqual(util._windows_extended_path_str(r'\\server\share\dir'),
+                         '\\\\?\\UNC\\server\\share\\dir')
+        already = r'\\?\C:\already\prefixed'
+        self.assertEqual(util._windows_extended_path_str(already), already)
+        with mock.patch.object(util, 'IS_WINDOWS', True), \
+             mock.patch.object(util.os.path, 'isabs', return_value=True):
+            self.assertEqual(util.extended_path(r'C:\foo\bar'), '\\\\?\\C:\\foo\\bar')
+        with mock.patch.object(util, 'IS_WINDOWS', False):
+            self.assertEqual(util.extended_path(Path('/tmp/foo')), '/tmp/foo')
+
+    def test_cleanup_tempdir_never_raises_on_cleanup_failure(self):
+        obj = SimpleNamespace(name='/nonexistent/tempdir')
+        obj.cleanup = mock.Mock(side_effect=OSError('cleanup failed'))
+        util.cleanup_tempdir(obj)
+        obj.cleanup.assert_called_once()
+        util.cleanup_tempdir(None)
+
     def test_resolve_config_path_selects_exe_suffix_on_windows(self):
         with tempfile.TemporaryDirectory(prefix='p11_exe_') as td:
             td = Path(td)
@@ -309,8 +329,18 @@ class WindowsSetupScriptTests(unittest.TestCase):
         self.assertIn('-BlenderUrl', script)
         self.assertIn('$BlenderUrl', script)
         self.assertIn('7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005', script)
+        self.assertIn('06189FCEE753F9DF73FF5928AA93B0CA35D764CB18DDEACE0FF21660A3E86C0A', script)
+        self.assertIn('$ProgressPreference = \'SilentlyContinue\'', script)
+        self.assertIn('-SkipBlenderChecksum', script)
+        self.assertIn('Expand-AssetStudioArchive', script)
+        self.assertIn('Expand-BlenderArchive', script)
         self.assertIn('Flattening nested Blender archive directory', script)
+        self.assertIn('Repairing incomplete AssetStudioModCli directory', script)
+        self.assertIn("if ($LASTEXITCODE -ne 0) { throw", script)
         self.assertIn('Still missing:', script)
+        # $ShaderDir must be assigned before the defaults block references it.
+        self.assertEqual(script.count('$ShaderDir = Join-Path'), 1)
+        self.assertLess(script.index('$ShaderDir = Join-Path'), script.index("$Defaults['source']"))
         self.assertIn('re-running setup_windows.ps1 without -Force keeps existing', script)
         self.assertTrue((PIPELINE / 'examples/windows/defaults.windows.json').is_file())
         self.assertTrue((PIPELINE / 'examples/windows/defaults.standalone.windows.json').is_file())

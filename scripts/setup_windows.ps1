@@ -3,7 +3,7 @@
 # and writes a UTF-8 (no BOM) user defaults override if none exists.
 # If PowerShell blocks the script, run:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
-# Options: -BlenderZip <zip> | -BlenderExe <path> | -SkipBlender | -BlenderUrl <url> | -ExpectedBlenderSha256 <hex>
+# Options: -BlenderZip <zip> | -BlenderExe <path> | -SkipBlender | -SkipBlenderChecksum | -BlenderUrl <url> | -ExpectedBlenderSha256 <hex>
 [CmdletBinding()]
 param(
     [switch]$Force,
@@ -16,10 +16,12 @@ param(
     [string]$BlenderZip = '',
     [string]$BlenderUrl = 'https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip',
     [string]$ExpectedBlenderSha256 = '7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005',
-    [string]$ExpectedAssetStudioSha256 = ''
+    [string]$ExpectedAssetStudioSha256 = '06189FCEE753F9DF73FF5928AA93B0CA35D764CB18DDEACE0FF21660A3E86C0A',
+    [switch]$SkipBlenderChecksum
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 $PipelineDir = Split-Path -Parent $PSScriptRoot
 $ParentRepo = Split-Path -Parent (Split-Path -Parent $PipelineDir)
@@ -32,6 +34,7 @@ if ($RepoLayout) {
     $RepoRoot = $PipelineDir
 }
 $ToolsDir = Join-Path $RepoRoot 'tools'
+$ShaderDir = Join-Path $RepoRoot 'shaders'
 $AssetStudioDir = Join-Path $ToolsDir 'AssetStudioModCli'
 $Version = 'v0.20.0'
 $AssetStudioUrl = "https://github.com/aelurum/AssetStudioMod/releases/download/$Version/AssetStudioModCLI_net10_portable.zip"
@@ -39,62 +42,93 @@ $AssetStudioUrl = "https://github.com/aelurum/AssetStudioMod/releases/download/$
 Write-Host "character_pipeline Windows setup"
 Write-Host "  repo root: $RepoRoot"
 
+function Expand-AssetStudioArchive {
+    param([string]$ZipPath, [string]$Destination)
+    $TempDest = Join-Path (Split-Path -Parent $Destination) (".assetstudio_extract_" + [guid]::NewGuid().ToString('N'))
+    try {
+        New-Item -ItemType Directory -Force -Path $TempDest | Out-Null
+        Expand-Archive -Path $ZipPath -DestinationPath $TempDest -Force
+        $FoundExe = Join-Path $TempDest 'AssetStudioModCLI.exe'
+        if (-not (Test-Path $FoundExe)) {
+            $Nested = Get-ChildItem -Path $TempDest -Filter 'AssetStudioModCLI.exe' -Recurse -File -ErrorAction SilentlyContinue |
+                Sort-Object FullName | Select-Object -First 1
+            if (-not $Nested) { throw "AssetStudioModCLI.exe not found after extracting $ZipPath" }
+            $FoundExe = $Nested.FullName
+            $InnerDir = Split-Path -Parent $FoundExe
+            if ($InnerDir -ne $TempDest) {
+                Get-ChildItem -LiteralPath $InnerDir -Force | ForEach-Object {
+                    Move-Item -LiteralPath $_.FullName -Destination (Join-Path $TempDest $_.Name) -Force
+                }
+            }
+        }
+        if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination }
+        Move-Item -LiteralPath $TempDest -Destination $Destination -Force
+    } catch {
+        if (Test-Path $TempDest) { Remove-Item -Recurse -Force $TempDest -ErrorAction SilentlyContinue }
+        throw
+    }
+}
+
 if (-not $SkipAssetStudio) {
     $ExistingExe = Join-Path $AssetStudioDir 'AssetStudioModCLI.exe'
     if ((Test-Path $ExistingExe) -and (-not $Force)) {
         Write-Host "AssetStudioModCLI already present at $ExistingExe (use -Force to replace)."
     } else {
-        if ((Test-Path $AssetStudioDir) -and (-not $Force)) {
-            Write-Host "Keeping existing non-empty $AssetStudioDir (use -Force to replace)."
-        } else {
-            $TmpZip = Join-Path $env:TEMP "AssetStudioModCLI_net10_portable_$Version.zip"
-            Write-Host "Downloading $AssetStudioUrl"
-            Invoke-WebRequest -Uri $AssetStudioUrl -OutFile $TmpZip
-            if ($ExpectedAssetStudioSha256) {
-                $Actual = (Get-FileHash -Algorithm SHA256 -Path $TmpZip).Hash.ToLowerInvariant()
-                if ($Actual -ne $ExpectedAssetStudioSha256.ToLowerInvariant()) {
-                    throw "AssetStudioModCLI SHA-256 mismatch: expected $ExpectedAssetStudioSha256, got $Actual"
-                }
-                Write-Host "Verified SHA-256 $Actual"
-            } else {
-                Write-Host "SHA-256: $((Get-FileHash -Algorithm SHA256 -Path $TmpZip).Hash)"
-            }
-            if (Test-Path $AssetStudioDir) { Remove-Item -Recurse -Force $AssetStudioDir }
-            New-Item -ItemType Directory -Force -Path $AssetStudioDir | Out-Null
-            Expand-Archive -Path $TmpZip -DestinationPath $AssetStudioDir -Force
+        if ((Test-Path $AssetStudioDir) -and (-not (Test-Path $ExistingExe)) -and (-not $Force)) {
+            Write-Host "Repairing incomplete AssetStudioModCli directory (missing AssetStudioModCLI.exe): $AssetStudioDir"
         }
+        $TmpZip = Join-Path $env:TEMP "AssetStudioModCLI_net10_portable_$Version.zip"
+        Write-Host "Downloading $AssetStudioUrl"
+        Invoke-WebRequest -Uri $AssetStudioUrl -OutFile $TmpZip
+        $ActualAs = (Get-FileHash -Algorithm SHA256 -Path $TmpZip).Hash.ToLowerInvariant()
+        if ($ExpectedAssetStudioSha256 -and $ActualAs -ne $ExpectedAssetStudioSha256.ToLowerInvariant()) {
+            throw "AssetStudioModCLI SHA-256 mismatch: expected $ExpectedAssetStudioSha256, got $ActualAs"
+        }
+        Write-Host "Verified AssetStudioModCLI SHA-256 $ActualAs"
+        Expand-AssetStudioArchive -ZipPath $TmpZip -Destination $AssetStudioDir
     }
 }
 
 $BlenderDir = Join-Path $ToolsDir 'blender-5.3.1-windows-x64'
 $BlenderExePath = Join-Path $BlenderDir 'blender.exe'
-$BlenderPath = if ($BlenderExe) { [System.IO.Path]::GetFullPath($BlenderExe) } else { $BlenderExePath }
-$BlenderShaExplicit = $PSBoundParameters.ContainsKey('ExpectedBlenderSha256')
+if ($BlenderExe) {
+    $BlenderPath = [System.IO.Path]::GetFullPath($BlenderExe)
+    if (-not (Test-Path $BlenderPath)) { throw "BlenderExe not found: $BlenderPath" }
+} else {
+    $BlenderPath = $BlenderExePath
+}
 
 function Expand-BlenderArchive {
     param([string]$ZipPath, [string]$Destination)
-    if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination }
-    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-    Expand-Archive -Path $ZipPath -DestinationPath $Destination -Force
-    $ExpectedExe = Join-Path $Destination 'blender.exe'
-    if (-not (Test-Path $ExpectedExe)) {
-        $Nested = Get-ChildItem -Path $Destination -Filter 'blender.exe' -Recurse -File -ErrorAction SilentlyContinue |
-            Sort-Object FullName | Select-Object -First 1
-        if ($Nested) {
-            $InnerDir = Split-Path -Parent $Nested.FullName
-            if ($InnerDir -ne $Destination) {
-                Write-Host "Flattening nested Blender archive directory: $InnerDir"
-                Get-ChildItem -LiteralPath $InnerDir -Force | ForEach-Object {
-                    Move-Item -LiteralPath $_.FullName -Destination (Join-Path $Destination $_.Name) -Force
-                }
-                if ((Split-Path -Parent $InnerDir) -eq $Destination) {
-                    Remove-Item -LiteralPath $InnerDir -Recurse -Force -ErrorAction SilentlyContinue
+    $TempDest = Join-Path (Split-Path -Parent $Destination) (".blender_extract_" + [guid]::NewGuid().ToString('N'))
+    try {
+        New-Item -ItemType Directory -Force -Path $TempDest | Out-Null
+        Expand-Archive -Path $ZipPath -DestinationPath $TempDest -Force
+        $ExpectedExe = Join-Path $TempDest 'blender.exe'
+        if (-not (Test-Path $ExpectedExe)) {
+            $Nested = Get-ChildItem -Path $TempDest -Filter 'blender.exe' -Recurse -File -ErrorAction SilentlyContinue |
+                Sort-Object FullName | Select-Object -First 1
+            if ($Nested) {
+                $InnerDir = Split-Path -Parent $Nested.FullName
+                if ($InnerDir -ne $TempDest) {
+                    Write-Host "Flattening nested Blender archive directory: $InnerDir"
+                    Get-ChildItem -LiteralPath $InnerDir -Force | ForEach-Object {
+                        Move-Item -LiteralPath $_.FullName -Destination (Join-Path $TempDest $_.Name) -Force
+                    }
+                    if ((Split-Path -Parent $InnerDir) -eq $TempDest) {
+                        Remove-Item -LiteralPath $InnerDir -Recurse -Force -ErrorAction SilentlyContinue
+                    }
                 }
             }
         }
-    }
-    if (-not (Test-Path $ExpectedExe)) {
-        throw "Blender executable not found after extracting ${ZipPath} to $Destination"
+        if (-not (Test-Path $ExpectedExe)) {
+            throw "Blender executable not found after extracting ${ZipPath} to $TempDest"
+        }
+        if (Test-Path $Destination) { Remove-Item -Recurse -Force $Destination }
+        Move-Item -LiteralPath $TempDest -Destination $Destination -Force
+    } catch {
+        if (Test-Path $TempDest) { Remove-Item -Recurse -Force $TempDest -ErrorAction SilentlyContinue }
+        throw
     }
 }
 
@@ -115,8 +149,8 @@ if (-not $SkipBlender -and -not $BlenderExe) {
         if ((Test-Path $BlenderExePath) -and (-not $Force) -and (-not $DownloadedBlender)) {
             Write-Host "Keeping existing Blender at $BlenderExePath (use -Force to replace)."
         } else {
-            $VerifyBlenderSha = $DownloadedBlender -or $BlenderShaExplicit
-            if ($VerifyBlenderSha -and $ExpectedBlenderSha256) {
+            $VerifyBlenderSha = (-not $SkipBlenderChecksum) -and [bool]$ExpectedBlenderSha256
+            if ($VerifyBlenderSha) {
                 $ActualBlender = (Get-FileHash -Algorithm SHA256 -Path $BlenderZip).Hash.ToLowerInvariant()
                 if ($ActualBlender -ne $ExpectedBlenderSha256.ToLowerInvariant()) {
                     throw "Blender SHA-256 mismatch: expected $ExpectedBlenderSha256, got $ActualBlender"
@@ -142,10 +176,13 @@ if (-not $SkipInstall) {
         } else {
             & python -m venv $VenvDir
         }
+        if ($LASTEXITCODE -ne 0) { throw "venv creation failed (exit $LASTEXITCODE)" }
     }
     $Python = Join-Path $VenvDir 'Scripts\python.exe'
     & $Python -m pip install --upgrade pip
+    if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed (exit $LASTEXITCODE)" }
     & $Python -m pip install $PipelineDir
+    if ($LASTEXITCODE -ne 0) { throw "pip install failed (exit $LASTEXITCODE)" }
 }
 
 if (-not $SkipDefaults) {
@@ -178,7 +215,6 @@ if (-not $SkipDefaults) {
 $Missing = @()
 if (-not (Test-Path (Join-Path $AssetStudioDir 'AssetStudioModCLI.exe'))) { $Missing += 'AssetStudioModCLI.exe' }
 if (-not (Test-Path $BlenderPath)) { $Missing += "Blender ($BlenderPath)" }
-$ShaderDir = Join-Path $RepoRoot 'shaders'
 if (-not (Test-Path $ShaderDir) -or -not (Get-ChildItem -Path $ShaderDir -Filter '*.unity3d' -ErrorAction SilentlyContinue)) {
     $Missing += "shared shader bundles ($ShaderDir\*.unity3d)"
 }
@@ -192,9 +228,11 @@ if ($Missing.Count -gt 0) {
 if (-not $SkipDefaults) {
     Write-Host "Note: re-running setup_windows.ps1 without -Force keeps existing $DefaultsPath."
 }
+$NextExe = Join-Path $VenvDir 'Scripts\character_pipeline.exe'
 Write-Host "Next: activate .venv, then run:"
 if ($RepoLayout) {
-    Write-Host "  .\.venv\Scripts\character_pipeline.exe --defaults .\examples\windows\defaults.windows.json doctor"
+    $NextDefaults = Join-Path $RepoRoot 'examples\windows\defaults.windows.json'
+    Write-Host "  & `"$NextExe`" --defaults `"$NextDefaults`" doctor"
 } else {
-    Write-Host "  .\.venv\Scripts\character_pipeline.exe doctor"
+    Write-Host "  & `"$NextExe`" doctor"
 }

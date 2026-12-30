@@ -13,7 +13,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .util import (ROOT, read_json, write_json, sha256_file, stable_guid, json_hash, resolve_user_path,
+from .util import (ROOT, read_json, write_json, sha256_file, stable_guid, json_hash, resolve_user_path, cleanup_tempdir,
                    resolve_config_source_root, workspace_root, ensure_workspace, source_ignored_files)
 from .config import (
     find_unresolved_human_review, load_config, normalize_config, validate_config,
@@ -468,7 +468,8 @@ def _decisions_summary(decisions: dict) -> str:
 
 def add_costume(source, *, project=None, export_to=None, enable_base=False, dry_run=False, overwrite=False,
                 yes=False, approve_inferred_bindings=None, allow_urp_hdrp=False, approve_shader_upgrade=False,
-                work_dir=None, config_out=None, report_out=None, workspace=None, run_id=None) -> dict:
+                work_dir=None, config_out=None, report_out=None, workspace=None, run_id=None,
+                forbidden_tokens=None) -> dict:
     ws = workspace_root(workspace)
     if project is not None and export_to is not None:
         raise M15Error('add requires only one of --project or --export-to')
@@ -561,7 +562,7 @@ def add_costume(source, *, project=None, export_to=None, enable_base=False, dry_
         tmp_parent = _resolve_path(work_dir) if work_dir else (ws / 'cache')
         tmp_parent_preexisting = tmp_parent.exists()
         tmp_parent.mkdir(parents=True, exist_ok=True)
-        tmp = tempfile.TemporaryDirectory(prefix='m15_add_init_', dir=tmp_parent)
+        tmp = tempfile.TemporaryDirectory(prefix='m15_add_init_', dir=tmp_parent, ignore_cleanup_errors=True)
         try:
             tdir = Path(tmp.name)
             draft_path = tdir / 'draft.json'; report_path = tdir / 'report.json'; init_work = tdir / 'init_work'
@@ -571,7 +572,8 @@ def add_costume(source, *, project=None, export_to=None, enable_base=False, dry_
             try:
                 report = init_config(str(source_path), str(draft_path), report=str(report_path),
                                      work_dir=str(init_work), variant_profile=profile,
-                                     enabled_variants=init_enabled, work_layout=WORK_LAYOUT_STAGE_CACHE)
+                                     enabled_variants=init_enabled, work_layout=WORK_LAYOUT_STAGE_CACHE,
+                                     forbidden_tokens=forbidden_tokens)
             except InitConfigError as exc:
                 raise M15Error(f'init-config failed: {exc}', details={'ambiguities': exc.ambiguities}) from exc
             draft = read_json(draft_path)
@@ -601,7 +603,7 @@ def add_costume(source, *, project=None, export_to=None, enable_base=False, dry_
                                          paths=[u['path'] for u in other_unresolved],
                                          detail='unresolved non-inferred human-review placeholders must be resolved before add'))
         except BaseException:
-            tmp.cleanup()
+            cleanup_tempdir(tmp)
             if not tmp_parent_preexisting:
                 try:
                     tmp_parent.rmdir()
@@ -739,7 +741,7 @@ def add_costume(source, *, project=None, export_to=None, enable_base=False, dry_
                 promote_source_snapshot(pending_init_work, final_work_dir)
     finally:
         if pending_init_tmp is not None:
-            pending_init_tmp.cleanup()
+            cleanup_tempdir(pending_init_tmp)
             pending_init_tmp = None
             pending_init_work = None
             if pending_init_parent is not None and not pending_init_parent_preexisting:
