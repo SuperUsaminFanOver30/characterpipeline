@@ -1,147 +1,286 @@
-# Character Integration Automation CLI (M8)
+# Character Pipeline — Windows Guide
 
-Stdlib-only Python CLI that automates the validated Unity character integration workflow from source AssetBundles to a Unity-ready project. It is configuration-driven and contains no character names or counts.
+Stdlib-only Python CLI that turns game source AssetBundles into a validated Unity character project or exported Unity asset folder. It is configuration-driven and contains no character-specific hardcoded values.
 
-## Layout
+This README is written for Windows users working from a standalone pipeline checkout (`characterpipeline\`). Historical repo-layout notes are at the end.
 
-The pipeline can be checked out at `<repo>/tools/character_pipeline` (the historical repo layout) or copied/cloned as a standalone pipeline directory. Paths in docs use `tools/character_pipeline/...` for the repo layout; from the pipeline directory itself the same files are `./...`, and tests resolve paths package-relative rather than assuming a fixed repo prefix.
+## Requirements
 
-```text
-tools/character_pipeline/                  (or standalone pipeline root)
-  README.md, pyproject.toml
-  character_pipeline                       POSIX shell wrapper (not used on Windows; use pip console script or python -m)
-  docs/                                    usage, configuration, shared-project, workspace, development docs
-  examples/windows/defaults.windows.json   Windows relative-path defaults override template
-  src/character_pipeline/                  CLI, config validation, runner, 8 stages, source decode helpers
-  src/character_pipeline/_vendor/unity_bundle_inspector/
-                                           bundled stdlib-only UnityFS/LZ4 bundle inspector library
-  src/character_pipeline/resources/
-                                           packaged defaults.json + runtime templates (shaders, C# controller/editor,
-                                           Blender helpers, Unity scene/FBX meta templates, unity_project template)
-  configs/                                 optional/local costume configs (repo-layout checkouts may include checked-in configs; standalone/local checkouts may have no configs/ directory)
-  tests/                                   unit + negative regression tests; tests/fixtures/ is local-only (README committed)
-  scripts/validate_workspace.py            read-only workspace config/shared/export validation
-  scripts/setup_windows.ps1                optional non-destructive Windows bootstrap
-  scripts/run_tests.py                     unittest runner that prints a skip-reason summary
-  scripts/archive/                         archived historical M8/M17 scripts (unsupported, unchanged)
-```
+- Windows 10/11 x64
+- Python 3.11+ x64 with `py` or `python` available
+- .NET 10 runtime (`Microsoft.NETCore.App 10.x`), download: <https://dotnet.microsoft.com/download/dotnet/10.0>
+- PowerShell (the bootstrap script supports Windows PowerShell 5.1 and PowerShell 7+)
+- Optional: Blender 5.3.1 Windows x64 (the bootstrap downloads it by default)
 
-Runtime defaults/templates are loaded from packaged resources through `importlib.resources`; no `defaults.json` or `templates/` source-checkout symlinks are required. On Windows install with `python -m pip install .` and run the generated `.venv\Scripts\character_pipeline.exe` (or `python -m character_pipeline`); the bash wrapper is POSIX-only. On Linux/macOS `pip install .` likewise provides the `character_pipeline` console script.
-
-## Quick start
-
-The CLI is packaged with its bundled inspector and runtime resources, and works from a source checkout or standalone copied pipeline directory. `pip install .` installs the `character_pipeline` entry point. User defaults can override external tools and shared shader locations without editing installed files; see [`docs/configuration.md`](docs/configuration.md) for packaging, path resolution, defaults precedence, configuration rules, and texture-binding policy.
-
-**Layout note for commands:** examples below use the historical `<repo>/tools/character_pipeline` repo layout. If your checkout root *is* the pipeline directory (standalone layout), run commands from that root with either `PYTHONPATH=src python3 -m character_pipeline ...` (PowerShell: `$env:PYTHONPATH='src'; python -m character_pipeline ...`) or the installed console script (`.\.venv\Scripts\character_pipeline.exe ...` on Windows). `configs/` is optional/local and may not exist in a standalone checkout; create a config with `init-config` or pass your own `<config.json>` path.
-
-```bash
-# repo layout: prefix PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline
-# standalone layout: cd <pipeline-root>; prefix PYTHONPATH=src python3 -m character_pipeline
-# (or use the installed character_pipeline / .venv\Scripts\character_pipeline.exe console script)
-
-# one-step add into a shared project or exported asset folder
-PYTHONPATH=src python3 -m character_pipeline add "models/<Character>/<Costume>" \
-  --project <shared_project> --yes
-
-# one-step batch add: continues after per-source failures
-PYTHONPATH=src python3 -m character_pipeline add-batch \
-  "models/<CharacterA>/<CostumeA>" "models/<CharacterB>/<CostumeB>" \
-  --project <shared_project> --yes
-
-# dry-run plan (use a config created by init-config or supplied locally; configs/ is optional)
-PYTHONPATH=src python3 -m character_pipeline plan --config <config.json>
-```
-
-See the documentation index below for the full command reference, workspaces, stages, shared-project operations, and cache maintenance.
-
-## Windows quickstart (PowerShell)
-
-Requirements: 64-bit Python 3.11+, the .NET 10 runtime (`Microsoft.NETCore.App 10.x`, download from https://dotnet.microsoft.com/download/dotnet/10.0), Git, [AssetStudioModCLI v0.20.0 portable](https://github.com/aelurum/AssetStudioMod/releases/download/v0.20.0/AssetStudioModCLI_net10_portable.zip), and Blender 5.3.1 for Windows x64. The portable AssetStudio zip does **not** bundle the .NET runtime (it is not self-contained); install the runtime separately and verify with:
+The AssetStudioModCLI portable zip does **not** bundle the .NET runtime. Verify .NET before running:
 
 ```powershell
-python --version
 & 'C:\Program Files\dotnet\dotnet.exe' --list-runtimes | Select-String 'Microsoft.NETCore.App 10\.'
 ```
 
+## 1. Bootstrap setup (recommended)
+
+From the pipeline checkout root:
+
 ```powershell
-git clone <url> C:\work\characterpipeline
-Set-Location C:\work\characterpipeline
-py -3 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install .   # provides .\.venv\Scripts\character_pipeline.exe; ./character_pipeline is bash-only
+Set-Location 'C:\path\to\characterpipeline'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
 ```
 
-Expected layout under the repo root (both `<repo>/tools/character_pipeline` and standalone pipeline-root checkouts use the same layout below the checkout root):
+The bootstrap script is non-destructive unless `-Force` is used. It:
+
+1. Creates `.venv\` and installs `character-pipeline` from this checkout.
+2. Downloads AssetStudioModCLI v0.20.0 portable into `tools\AssetStudioModCli\` and verifies its pinned SHA-256.
+3. Downloads Blender 5.3.1 Windows x64 into `tools\blender-5.3.1-windows-x64\` by default, verifies its pinned SHA-256, and flattens the official nested ZIP folder automatically.
+4. Writes UTF-8 (no BOM) user defaults to `%APPDATA%\character_pipeline\defaults.json`.
+
+Useful options:
+
+```powershell
+# Reuse a local Blender zip or an existing blender.exe instead of downloading:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -BlenderZip 'C:\path\blender-5.3.1-windows-x64.zip'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -BlenderExe 'C:\path\to\blender.exe'
+
+# Skip Blender download, skip checksum verification for a custom zip, or replace existing tools/defaults:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -SkipBlender
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -BlenderZip .\custom.zip -SkipBlenderChecksum
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -Force
+```
+
+After setup, run the CLI with the installed console script (recommended), or activate the virtual environment first:
+
+```powershell
+$cp = '.\.venv\Scripts\character_pipeline.exe'
+& $cp --version
+# Alternative:
+.\.venv\Scripts\Activate.ps1
+character_pipeline --version
+```
+
+Do **not** use `.\character_pipeline` on Windows; that is a POSIX bash wrapper.
+
+### Expected directory layout
 
 ```text
-tools\AssetStudioModCli\AssetStudioModCLI.exe   (all files from AssetStudioModCLI_net10_portable.zip)
-tools\blender-5.3.1-windows-x64\blender.exe
-models\<Character>\<Costume>\*.unity3d
-shaders\*.unity3d
-examples\windows\defaults.windows.json                 (relative-path override for <repo>/tools/character_pipeline layout)
-examples\windows\defaults.standalone.windows.json      (relative-path override for standalone pipeline-root layout)
+characterpipeline\
+  .venv\                                    Python venv + installed CLI
+  tools\
+    AssetStudioModCli\AssetStudioModCLI.exe
+    blender-5.3.1-windows-x64\blender.exe
+  models\
+    <Character>\
+      <Costume>\*.unity3d                   source AssetBundles
+  shaders\*.unity3d                         optional shared-shader bundles
+  examples\windows\
+    defaults.windows.json                   override template for <repo>\tools\character_pipeline layout
+    defaults.standalone.windows.json        override template for standalone layout
+  workspace\                                generated configs/runs/cache/projects (default workspace)
 ```
 
-An optional bootstrap script creates the venv, installs the package, downloads AssetStudioModCLI, and writes `%APPDATA%\character_pipeline\defaults.json` (it is non-destructive unless `-Force` is used). If PowerShell blocks scripts by default, invoke it with an execution-policy bypass:
+## 2. Check the installation with `doctor`
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
-# optional: -BlenderZip C:\path\blender-5.3.1-windows-x64.zip  or  -BlenderExe C:\path\blender.exe
-# missing Blender is downloaded from the pinned Blender 5.3.1 URL and SHA-256 verified unless -SkipBlender is passed;
-# archives with the official top-level blender-5.3.1-windows-x64/ folder are flattened automatically
-```
-
-For a standalone pipeline-root checkout (pipeline files at the checkout root, not under `tools/character_pipeline`), use the console script directly (AppData defaults) or the standalone example override; the shell wrapper is POSIX-only:
+`doctor` is read-only and never modifies the workspace. Run it after setup and after moving tools or bundles:
 
 ```powershell
 $cp = '.\.venv\Scripts\character_pipeline.exe'
+
+# Check tools, .NET 10 runtime, Blender, templates, and defaults source:
 & $cp doctor
-& $cp --defaults .\examples\windows\defaults.standalone.windows.json doctor
+
+# Also validate a costume source directory and/or an existing config:
+& $cp doctor --source 'C:\path\to\models\Character\Costume'
+& $cp doctor --config '.\workspace\configs\my_costume\approved.json'
+
+# Machine-readable output:
+& $cp doctor --json
 ```
 
-On POSIX standalone checkouts use `PYTHONPATH=src python3 -m character_pipeline ...` instead of `PYTHONPATH=tools/character_pipeline/src`.
+`doctor` prints `OK`, `FAIL`, and `WARN`/`SKIP` lines with remediation hints. Exit code is `0` only when configured checks pass. In particular it verifies:
 
-`tools.dotnet_root` is the directory containing `dotnet.exe` (usually `C:/Program Files/dotnet`), not the AssetStudio folder. If `shared_shader_root` is the default `shaders` and no `<repo>/shaders` exists, it self-references the packaged `templates/shaders` directory (no separate shader config data needed for `plan`/`doctor`; real pipeline stages still need shared-shader `.unity3d` bundles). For a repo-layout checkout, pass the relative example override:
+- Python/platform and the packaged runtime templates
+- `%APPDATA%\character_pipeline\defaults.json` (or `--defaults PATH`) and the defaults precedence
+- AssetStudio executable is present **and runnable** (`--help` with the configured `DOTNET_ROOT`)
+- `.NET 10` (`Microsoft.NETCore.App 10.x`) is installed
+- Blender is present and returns a version
+- Shared shader root / source root existence and `.unity3d` contents
 
-```powershell
-$cp = '.\.venv\Scripts\character_pipeline.exe'
-$def = '.\examples\windows\defaults.windows.json'
-& $cp --defaults $def doctor
-& $cp --defaults $def discover ".\models\<Character>\<Costume>"
-& $cp --defaults $def init-config --source ".\models\<Character>\<Costume>" --output .\workspace\configs\draft.json --report .\workspace\configs\draft.report.json
-& $cp --defaults $def plan --config .\workspace\configs\draft.json
+If `shared_shader_root` has no local `shaders\*.unity3d` bundles, the default `shaders` self-references the packaged `resources\templates\shaders` directory for `doctor`/`plan`; actual pipeline stages can run with zero shared-shader bundles. A real `shaders\` folder with `.unity3d` bundles still takes precedence.
+
+## 3. Configure manually (defaults and config files)
+
+You are expected to review and edit JSON config files yourself before running the pipeline. The tool generates drafts/reports; it does not silently approve human decisions.
+
+### 3.1 Tool and path defaults: `%APPDATA%\character_pipeline\defaults.json`
+
+Precedence is:
+
+1. `--defaults PATH` (accepted before or after the subcommand)
+2. `CHARACTER_PIPELINE_DEFAULTS` environment variable
+3. `%APPDATA%\character_pipeline\defaults.json`
+4. packaged `resources/defaults.json`
+
+The bootstrap script writes the user defaults file with absolute paths. You can edit it directly. Write JSON as **UTF-8 without BOM** (BOM is tolerated, but no-BOM is preferred). Important keys:
+
+```json
+{
+  "source": {
+    "shared_shader_root": "C:/work/characterpipeline/shaders"
+  },
+  "tools": {
+    "python": "python",
+    "assetstudio_executable": "C:/work/characterpipeline/tools/AssetStudioModCli/AssetStudioModCLI.exe",
+    "dotnet_root": "C:/Program Files/dotnet"
+  },
+  "blender": {
+    "primary_executable": "C:/work/characterpipeline/tools/blender-5.3.1-windows-x64/blender.exe",
+    "secondary_executable": "C:/work/characterpipeline/tools/blender-5.3.1-windows-x64/blender.exe"
+  }
+}
 ```
 
-User defaults on Windows are also read from `%APPDATA%\character_pipeline\defaults.json` when neither `--defaults` nor `CHARACTER_PIPELINE_DEFAULTS` is set; precedence is `--defaults` > `CHARACTER_PIPELINE_DEFAULTS` > `%APPDATA%\character_pipeline\defaults.json`. Write JSON as UTF-8 **without BOM** (the loader accepts BOM for convenience, but no-BOM is preferred):
+Notes:
+
+- `dotnet_root` is the directory containing `dotnet.exe` (usually `C:/Program Files/dotnet`), **not** the AssetStudio folder.
+- `source`/`shared_shader_root` may be omitted; the default `shaders` resolves to `<repo>\shaders` when present or to packaged `templates\shaders` otherwise (a generated config records the stable marker `templates/shaders` for the packaged fallback).
+- `fbx_zlib_preload` is POSIX-only and ignored on Windows.
+- Relative paths in an override file resolve against that override file's directory; use absolute paths in the `%APPDATA%` copy.
+- Create/edit the file with PowerShell without a BOM:
 
 ```powershell
 $dir = Join-Path $env:APPDATA 'character_pipeline'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-$json = Get-Content .\examples\windows\defaults.windows.json -Raw
+$json = Get-Content .\examples\windows\defaults.standalone.windows.json -Raw
 [System.IO.File]::WriteAllText((Join-Path $dir 'defaults.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
 ```
 
-Use absolute paths in the `%APPDATA%` copy (relative paths in an override resolve against that override file's directory). `--defaults` is accepted before or after the subcommand (for example `character_pipeline doctor --defaults x.json`), and `--json-errors` routes command failures to a single JSON error object on stdout for scripts. An optional non-destructive bootstrap script is provided at `scripts\setup_windows.ps1` (`-Force` required to replace existing tools/defaults). `fbx_zlib_preload` is POSIX-only and is ignored on Windows. The `doctor` command is read-only and reports Python/platform, packaged templates, shared shader/source roots, AssetStudio, .NET 10 runtime, Blender, and optional `--config` validity (use `--json` for machine-readable output). See [`docs/configuration.md`](docs/configuration.md#windows-defaults-and-tool-resolution) and [`docs/workspace-and-commands.md`](docs/workspace-and-commands.md#doctor) for details.
+### 3.2 Per-costume config files: review generated drafts manually
+
+`init-config` writes a draft config and a provenance report; it does **not** make the config automatically approved. Default output is under `workspace\configs\<costume>\draft.json` and `draft.report.json` (or explicit `--output`/`--report` paths). `validate_workspace.py` ignores `draft.json` and `*.report.json`; your approved config is the file you pass to `plan`/`run`/`add`.
+
+Typical manual review steps:
+
+1. Read `draft.report.json` (`human_choices`, `human_decisions`, `forbidden_tokens_review`, `independent_verification`, `effective_config`).
+2. Copy `draft.json` to `approved.json` (or edit `draft.json` in place if you prefer) and resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder.
+3. **Forbidden tokens:** if the draft has the placeholder `__REQUIRES_HUMAN_REVIEW_FORBIDDEN_TOKENS__`, replace `validation.forbidden_tokens` with your reviewed list (for example other-character identifiers), or explicitly approve an empty list with `--no-forbidden-tokens` on `init-config`/`add`. You can also supply repeatable `--forbidden-token TOKEN` to generate the config with your list directly. An empty list is valid only when approved explicitly.
+4. **Variant policy:** standard profiles default to HQ active / Base disabled (`BASE_DISABLED`). Set/approve `enabled_variants` deliberately if you need Base (`--enable-base` for `add`, or edit config/use `init-config` options).
+5. **Inferred texture bindings:** review any `materials.texture_overrides` with `__REQUIRES_HUMAN_REVIEW_...` reasons; replace/approve them explicitly (or pass `--approve-inferred-binding material.property=texture` to `add`).
+6. Confirm `source.source_root`, `source.shared_shader_root`, and `source.expected_bundles` match your local folders.
+7. Run `plan --config approved.json` and check `readiness: READY` before running stages.
+
+`plan` is read-only; it reports `READY`/`NOT_READY` and unresolved fields. Common JSON edits are plain text edits with PowerShell, VS Code, or Notepad; always save UTF-8 without BOM.
+
+## 4. Main workflow: `add`
+
+`add` is the normal entry point. It detects the source profile, generates and validates the approved config, runs the pipeline, and installs the costume into the shared Unity project (or exports assets into an existing Unity project).
+
+```powershell
+$cp = '.\.venv\Scripts\character_pipeline.exe'
+$ws = 'C:\cpws'   # optional short workspace; default is <checkout>\workspace
+$src = 'C:\path\to\models\<Character>\<Costume>'
+
+# Read-only check first: shows profile, decisions, inferred bindings and blockers
+& $cp --workspace $ws add $src --dry-run
+
+# Main one-step command: generate config + run pipeline + install into shared project
+& $cp --workspace $ws add $src --yes
+
+# Or export assets into an existing Unity project instead of the shared project
+& $cp --workspace $ws add $src --export-to 'C:\Unity\MyProject' --yes
+
+# Batch multiple costumes; continues after per-source failures
+& $cp --workspace $ws add-batch "C:\path\CharacterA\CostumeA" "C:\path\CharacterB\CostumeB" --yes
+```
+
+On a first run with no other characters/configs available, approve the forbidden-token decision explicitly instead of editing JSON by hand:
+
+```powershell
+& $cp --workspace $ws add $src --yes --no-forbidden-tokens
+# or provide your reviewed list:
+& $cp --workspace $ws add $src --yes --forbidden-token Kamiya --forbidden-token TakamoriAiko
+```
+
+`add` saves the approved config under `workspace\configs\<costume>\approved.json` and reuses it on later runs. You can inspect or manually edit that JSON (UTF-8 without BOM) before re-running `add`; it is the file that controls the generated project. Common manual edits are the same as in Section 3.2 (forbidden tokens, variant policy, inferred texture bindings, source paths). `add` refuses to overwrite existing same-costume output unless you pass `--overwrite` or use a fresh workspace/run id.
+
+### Debugging / inspection commands
+
+The other commands exist mainly for debugging, inspection, and manual control; you do not need them for normal `add` usage:
+
+- `doctor` — read-only environment/tool/config health check (run this first when something fails).
+- `discover <source>` — inspect source bundle inventory only.
+- `init-config --source <source>` — generate a draft config + provenance report for manual review without running stages.
+- `plan --config <config.json>` — validate a config and print the stage plan without writing outputs.
+- `run --config <config.json> [--output DIR]` — run the 8 stages directly without shared-project sync/export; useful for isolating a stage or output.
+- `validate --config <config.json> --output <dir>` — validate an existing run output.
+- `shared-init`, `shared-sync`, `shared-plan`, `shared-remove`, `shared-validate`, `shared-upgrade` — low-level shared-project maintenance/debugging.
+- `cache-info`, `cache-prune` — inspect/prune regenerable cache entries.
+- `discover`, `init-config`, and `plan` are read-only on the source; `run`/`add` write outputs/caches.
+
+When manually reviewing a generated config, remember to resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder (most commonly `validation.forbidden_tokens`) and save UTF-8 without BOM. Validate the workspace after an `add` with:
+
+```powershell
+& $cp shared-validate --project (Join-Path $ws 'projects\shared_unity_project')
+# Script path: scripts/validate_workspace.py
+python scripts\validate_workspace.py --workspace $ws
+```
+
+`--workspace PATH`, `--defaults PATH`, and `--json-errors` are global and work before or after the subcommand (`--workspace` is also accepted by debugging commands such as `plan`/`discover`). `--json-errors` prints one JSON error object on stdout and keeps stderr quiet.
+
+## 5. Troubleshooting on Windows
+
+- **Long paths (`LongPathsEnabled = 0`):** Python file reads/writes, cache operations, and cleanup use `\\?\` extended paths where needed, but third-party tools can still be sensitive to deep dump trees. If AssetStudio or Blender reports path errors, use a short workspace root such as `--workspace C:\cpws`.
+- **PowerShell script blocked:** run with `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1` (or use `-BlenderZip`/`-BlenderExe` after manual downloads).
+- **`doctor` fails a tool check:** edit `%APPDATA%\character_pipeline\defaults.json` (absolute paths), or pass `--defaults PATH`; rerun `& $cp doctor`.
+- **Config still `NOT_READY`:** `plan` lists `unresolved_human_review_fields`; replace those placeholders in your config (`validation.forbidden_tokens` is the common one on single-costume setups).
+- **Existing output/config refused:** `init-config`/`add` intentionally avoid overwriting existing configs/reports/work directories; choose a fresh `--output`, `--config-out`, `--run-id`, or `--workspace`.
+- **Unity Editor validation / visuals:** generated Unity projects still require manual Unity Editor validation (`M8 Pipeline/Run Unity Editor Validator`) and visual inspection; these are reported as `NOT_TESTED` by the CLI.
+
+## 6. Minimal Linux guide
+
+**Requirements:** Python 3.11+, the .NET 10 runtime (`Microsoft.NETCore.App 10.x`), `bash`, AssetStudioModCLI v0.20.0 (Linux build/portable apphost), and Blender 5.3.1. The AssetStudio portable package does not bundle .NET.
+
+Install into a venv from the pipeline checkout:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+```
+
+By default, tool paths can be overridden in `${XDG_CONFIG_HOME:-$HOME/.config}/character_pipeline/defaults.json` (or via `CHARACTER_PIPELINE_DEFAULTS` / `--defaults PATH`). Edit that JSON file manually with UTF-8 no BOM; important keys are `tools.assetstudio_executable`, `tools.dotnet_root` (the directory containing `dotnet`, e.g. `/usr/lib/dotnet`), and `blender.primary_executable`. Example:
+
+```json
+{
+  "tools": {
+    "assetstudio_executable": "/opt/AssetStudioModCli/AssetStudioModCLI",
+    "dotnet_root": "/usr/lib/dotnet"
+  },
+  "blender": {
+    "primary_executable": "/opt/blender/5.3.1/blender"
+  }
+}
+```
+
+After generating a draft with `init-config`, edit the per-costume config JSON manually and resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder (most commonly `validation.forbidden_tokens`) before treating it as approved. You can copy `workspace/configs/<costume>/draft.json` to `approved.json` and edit it (or edit the draft in place); use `--forbidden-token TOKEN` / `--no-forbidden-tokens` if you prefer the generator to write the reviewed token list directly. The main command is `add` (it generates the config, runs the pipeline, and installs/exports the costume); use `doctor` for environment checks:
+
+```bash
+character_pipeline doctor
+character_pipeline --workspace /path/to/workspace add "<source>" --yes --no-forbidden-tokens
+```
+
+For manual inspection/debugging only, `init-config`, `plan`, `run`, and `discover` are also available; check a config with `character_pipeline plan --config workspace/configs/<costume>/approved.json`.
+
+The existing Windows sections above describe all configuration fields in more detail.
+
+## 7. Repo-layout notes
+
+- Historical repo layout puts this directory at `<repo>\tools\character_pipeline`; standalone layout has the pipeline files at the checkout root. All examples above use the standalone checkout root. For the repo layout, examples can use `examples\windows\defaults.windows.json`, or pass explicit absolute paths in `%APPDATA%\character_pipeline\defaults.json`.
+- POSIX users can use the `./character_pipeline` bash wrapper or `pip install .` console script, with `PYTHONPATH=src python3 -m character_pipeline ...` from a standalone checkout.
 
 ## Documentation
 
-- [`docs/add-costume.md`](docs/add-costume.md) — one-step `add`/`add-batch`, approvals, overwrite/lock rules, and asset export mode.
-- [`docs/workspace-and-commands.md`](docs/workspace-and-commands.md) — workspace layout, command examples, exit codes/resume, cache info/prune, and workspace validation.
-- [`docs/configuration.md`](docs/configuration.md) — installation/packaged resources, defaults overrides, configuration model, `init-config` derivation/readiness, variant profiles, texture bindings, and shader template registry.
-- [`docs/shared-project.md`](docs/shared-project.md) — shared Unity project commands, migration, drift policy, and upgrade/rollback behavior.
-- [`docs/development.md`](docs/development.md) — pipeline stages, Unity Editor validator command, determinism, test guidance, and history map.
-
-## Verification and status
-
-```bash
-cd tools/character_pipeline
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s tests
-python3 -B scripts/run_tests.py          # portable runner with grouped skip summary
-
-python3 tools/character_pipeline/scripts/validate_workspace.py --workspace workspace
-```
-
-The test suite leaves the checkout clean (no repo-local `workspace/` pollution); fixture-dependent tests skip with a reason on a fresh clone. See [`tests/README.md`](tests/README.md) and [`tests/fixtures/README.md`](tests/fixtures/README.md).
-
-Unity Editor import/compile/runtime, validator, and visual checks remain `NOT_TESTED`/`REQUIRES_MANUAL_REVIEW` in this container until externally verified.
+- [`docs/add-costume.md`](docs/add-costume.md) — one-step `add`/`add-batch`, manual approvals, overwrite/lock rules, export mode
+- [`docs/workspace-and-commands.md`](docs/workspace-and-commands.md) — workspace layout, commands, exit codes/resume, cache info/prune, validation
+- [`docs/configuration.md`](docs/configuration.md) — defaults override precedence, config model, `init-config`, variants, texture bindings, shader registry
+- [`docs/shared-project.md`](docs/shared-project.md) — shared Unity project lifecycle, migration, drift, upgrade/rollback
+- [`docs/development.md`](docs/development.md) — stages, Windows compatibility notes, testing, history
+- [`tests/README.md`](tests/README.md) and [`tests/fixtures/README.md`](tests/fixtures/README.md) — test runner and local fixture data
