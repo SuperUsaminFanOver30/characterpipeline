@@ -123,32 +123,54 @@ class ExceptionExitCodeTests(unittest.TestCase):
                 self.assertEqual(rc, 2)
                 self.assertIn('config not found', err.getvalue())
             parser = cli.build_parser()
-            for argv in (['--workspace', str(td / 'ws'), 'init-config', '--source', 'x'],
-                         ['init-config', '--source', 'x', '--workspace', str(td / 'ws')],
-                         ['plan', '--workspace', str(td / 'ws'), '--config', 'x'],
-                         ['discover', 'x', '--workspace', str(td / 'ws')]):
+            for argv in (['--workspace', str(td / 'ws'), 'manual', 'init-config', '--source', 'x'],
+                         ['manual', 'init-config', '--source', 'x', '--workspace', str(td / 'ws')],
+                         ['manual', '--workspace', str(td / 'ws'), 'plan', '--config', 'x'],
+                         ['manual', 'discover', 'x', '--workspace', str(td / 'ws')]):
                 args = parser.parse_args(argv)
                 self.assertEqual(args.workspace, str(td / 'ws'), argv)
 
     def test_forbidden_token_option_is_available_on_config_generating_commands(self):
         parser = cli.build_parser()
         choices = parser._subparsers._group_actions[0].choices
-        for command in ('init-config', 'add', 'add-batch'):
-            sp = choices[command]
+        manual_choices = choices['manual']._subparsers._group_actions[0].choices
+        for label, sp in (('add', choices['add']), ('init-config', manual_choices['init-config'])):
             opt_strings = {opt for action in sp._actions for opt in action.option_strings}
-            self.assertIn('--forbidden-token', opt_strings, command)
+            self.assertIn('--forbidden-token', opt_strings, label)
 
     def test_cli_help_documents_exit_codes_and_init_config_help_defaults_precedence(self):
         parser = cli.build_parser()
         help_text = parser.format_help()
         self.assertIn('Exit codes:', help_text)
         self.assertIn('--json-errors', help_text)
-        sp = parser._subparsers._group_actions[0].choices['init-config']
+        choices = parser._subparsers._group_actions[0].choices
+        manual_choices = choices['manual']._subparsers._group_actions[0].choices
+        sp = manual_choices['init-config']
         args = sp.parse_args(['--source', 'x'])
         choices_help = sp.format_help()
         self.assertIn('source.shared_shader_root', choices_help)
-        self.assertIn('CHARACTER_PIPELINE_WORKSPACE', parser._subparsers._group_actions[0].choices['run'].format_help())
+        self.assertIn('CHARACTER_PIPELINE_WORKSPACE', manual_choices['run'].format_help())
         self.assertTrue(args.source == 'x')
+
+    def test_manual_subcommand_groups_secondary_commands_and_legacy_aliases_still_route(self):
+        parser = cli.build_parser()
+        top = parser._subparsers._group_actions[0].choices
+        self.assertEqual(list(top), ['add', 'doctor', 'cache-info', 'cache-prune', 'manual'])
+        manual = top['manual']._subparsers._group_actions[0].choices
+        self.assertEqual(list(manual), [
+            'discover', 'plan', 'batch', 'validate', 'init-config', 'run',
+            'shared-init', 'shared-sync', 'shared-plan', 'shared-remove',
+            'shared-validate', 'shared-upgrade',
+        ])
+        args = parser.parse_args(['manual', 'run', '--config', 'x', '--workspace', 'ws'])
+        self.assertEqual((args.command, args.config, args.workspace), ('run', 'x', 'ws'))
+        self.assertEqual(cli._normalize_legacy_argv(['--workspace', 'ws', 'run', '--config', 'x']),
+                         ['--workspace', 'ws', 'manual', 'run', '--config', 'x'])
+        self.assertEqual(cli._normalize_legacy_argv(['manual', 'run']), ['manual', 'run'])
+        with mock.patch('character_pipeline.cli.cmd_plan', return_value=0) as plan_mock:
+            self.assertEqual(cli.main(['manual', 'plan', '--config', 'x']), 0)
+            self.assertEqual(cli.main(['plan', '--config', 'x']), 0)
+            self.assertEqual(plan_mock.call_count, 2)
 
     def test_cli_exit_codes_for_config_pipeline_shared_and_add_errors(self):
         with tempfile.TemporaryDirectory(prefix='p27_cli_') as td:

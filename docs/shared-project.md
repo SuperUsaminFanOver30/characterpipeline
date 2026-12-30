@@ -5,14 +5,14 @@
 One Unity project holds all costumes under `Assets/Characters/<shared_id>/` with one shared copy of runtime, editor and shader code under `Assets/CharacterPipeline/` (`Runtime/`, `Editor/`, `Shaders/`, shared prototype ground under `Resources/`).
 
 ```bash
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-init --project <shared_project>
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-plan --project <shared_project> --config <config> --work-dir <work_dir>
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-sync --project <shared_project> --config <config> --work-dir <work_dir>
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-remove --project <shared_project> --costume <shared_id>
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-validate --project <shared_project> [--costume <shared_id>]
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-upgrade --project <shared_project> --plan
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-upgrade --project <shared_project> --apply
-PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline shared-upgrade --project <shared_project> --rollback <backup_id>
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-init --project <shared_project>
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-plan --project <shared_project> --config <config> --work-dir <work_dir>
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-sync --project <shared_project> --config <config> --work-dir <work_dir>
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-remove --project <shared_project> --costume <shared_id>
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-validate --project <shared_project> [--costume <shared_id>]
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-upgrade --project <shared_project> --plan
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-upgrade --project <shared_project> --apply
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline manual shared-upgrade --project <shared_project> --rollback <backup_id>
 ```
 
 Shared-project policies:

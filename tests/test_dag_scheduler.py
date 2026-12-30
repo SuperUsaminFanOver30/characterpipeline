@@ -166,9 +166,9 @@ class DagSchedulerTests(unittest.TestCase):
             self.assertEqual(manifest['requested_status'], 'PASSED')
             self.assertEqual(manifest['overall_status'], 'PARTIAL')
         parser = build_parser()
-        defaults = parser.parse_args(['run', '--config', 'x'])
+        defaults = parser.parse_args(['manual', 'run', '--config', 'x'])
         self.assertEqual(defaults.scheduler, 'linear')
-        dag = parser.parse_args(['run', '--config', 'x', '--scheduler', 'dag', '--workers', '3'])
+        dag = parser.parse_args(['manual', 'run', '--config', 'x', '--scheduler', 'dag', '--workers', '3'])
         self.assertEqual(dag.scheduler, 'dag')
         self.assertEqual(dag.workers, 3)
 

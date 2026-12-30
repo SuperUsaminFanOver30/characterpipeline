@@ -224,33 +224,6 @@ def cmd_shared_upgrade(args):
     return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
 
 
-def cmd_add(args):
-    try:
-        from .m15_add import add_costume, M15Error
-    except Exception as exc:
-        return _report_failure('add', exc)
-    try:
-        rep = add_costume(
-            _user_path(args.source),
-            project=_user_path(args.project), export_to=_user_path(args.export_to),
-            enable_base=args.enable_base, dry_run=args.dry_run,
-            overwrite=args.overwrite, yes=args.yes,
-            approve_inferred_bindings=args.approve_inferred_binding,
-            allow_urp_hdrp=args.allow_urp_hdrp,
-            approve_shader_upgrade=args.approve_shared_shader_upgrade,
-            work_dir=_user_path(args.work_dir), config_out=_user_path(args.config_out),
-            report_out=_user_path(args.report_out),
-            workspace=args.workspace, run_id=getattr(args, 'run_id', None),
-            forbidden_tokens=_forbidden_token_args(args),
-        )
-    except Exception as exc:
-        return _report_failure('add', exc)
-    _print_json(rep)
-    if rep.get('status') == 'BLOCKED':
-        return 2
-    return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
-
-
 def _rel_display(path):
     p = Path(path)
     try:
@@ -273,27 +246,115 @@ def _add_batch_entry(source_path, rep):
     return entry
 
 
-def cmd_add_batch(args):
+def _resolve_add_sources(raw_sources, recursive):
+    """Expand add source arguments in deterministic order.
+
+    Non-recursive mode preserves exact input paths so existing single-source
+    validation/errors remain unchanged. Recursive mode treats the first
+    directory containing direct .unity3d bundles as a costume source and does
+    not descend into it (nested bundles remain ambiguous for detect_profile).
+    """
+    entries = []
+    seen = set()
+    for raw_source in raw_sources:
+        path = _user_path(raw_source)
+        if not recursive:
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            entries.append(('source', path))
+            continue
+        if not path.exists():
+            entries.append(('failure', {
+                'source': _rel_display(path), 'status': 'FAILED', 'operation': 'add',
+                'error': f'recursive source directory does not exist: {path}',
+            }))
+            continue
+        if not path.is_dir():
+            entries.append(('failure', {
+                'source': _rel_display(path), 'status': 'FAILED', 'operation': 'add',
+                'error': f'recursive source is not a directory: {path}',
+            }))
+            continue
+        found = []
+        for dirpath, dirnames, filenames in os.walk(path, topdown=True, followlinks=False):
+            here = Path(dirpath)
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
+            if any(Path(name).suffix.lower() == '.unity3d' for name in filenames):
+                found.append(here)
+                dirnames[:] = []
+        if not found:
+            entries.append(('failure', {
+                'source': _rel_display(path), 'status': 'FAILED', 'operation': 'add',
+                'error': f'no .unity3d source bundles found recursively under {path}',
+            }))
+            continue
+        for source_path in sorted(found, key=lambda p: p.as_posix()):
+            key = str(source_path)
+            if key in seen:
+                continue
+            seen.add(key)
+            entries.append(('source', source_path))
+    return entries
+
+
+def cmd_add(args):
+    command = getattr(args, 'command', 'add')
+    raw_sources = list(getattr(args, 'sources', None) or []) + list(getattr(args, 'sources_option', None) or [])
+    if not raw_sources:
+        exc = CliUsageError('at least one source is required')
+        return _report_failure(command, exc)
+    recursive = bool(getattr(args, 'recursive', False))
+    batch_mode = recursive or len(raw_sources) > 1
     try:
         from .m15_add import add_costume, M15Error
     except Exception as exc:
-        return _report_failure('add-batch', exc)
-    sources = list(getattr(args, 'sources', None) or []) + list(getattr(args, 'sources_option', None) or [])
-    if not sources:
-        exc = CliUsageError('at least one source is required')
-        return _report_failure('add-batch', exc)
+        return _report_failure(command, exc)
+    if not batch_mode:
+        try:
+            rep = add_costume(
+                _user_path(raw_sources[0]),
+                project=_user_path(args.project), export_to=_user_path(args.export_to),
+                enable_base=args.enable_base, dry_run=args.dry_run,
+                overwrite=args.overwrite, yes=args.yes,
+                approve_inferred_bindings=args.approve_inferred_binding,
+                allow_urp_hdrp=args.allow_urp_hdrp,
+                approve_shader_upgrade=args.approve_shared_shader_upgrade,
+                work_dir=_user_path(getattr(args, 'work_dir', None)),
+                config_out=_user_path(getattr(args, 'config_out', None)),
+                report_out=_user_path(getattr(args, 'report_out', None)),
+                workspace=args.workspace, run_id=getattr(args, 'run_id', None),
+                forbidden_tokens=_forbidden_token_args(args),
+            )
+        except Exception as exc:
+            return _report_failure(command, exc)
+        _print_json(rep)
+        if rep.get('status') == 'BLOCKED':
+            return 2
+        return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
+    if any(getattr(args, name, None) is not None for name in ('work_dir', 'config_out', 'report_out')):
+        exc = CliUsageError('--work-dir, --config-out and --report-out require a single explicit source')
+        return _report_failure(command, exc)
+    try:
+        forbidden_tokens = _forbidden_token_args(args)
+    except Exception as exc:
+        return _report_failure(command, exc)
     project = _user_path(args.project)
     export_to = _user_path(args.export_to)
     if project is not None and export_to is not None:
         exc = CliUsageError('specify only one of --project or --export-to')
-        return _report_failure('add-batch', exc)
+        return _report_failure(command, exc)
     ws = workspace_root(args.workspace)
     mode = 'export' if export_to is not None else 'shared'
     target = export_to if export_to is not None else (
         project if project is not None else ws / 'projects' / 'shared_unity_project')
     results = []
-    for raw_source in sources:
-        source_path = _user_path(raw_source)
+    for kind, value in _resolve_add_sources(raw_sources, recursive):
+        if kind == 'failure':
+            results.append(value)
+            continue
+        source_path = value
         try:
             rep = add_costume(
                 source_path,
@@ -304,7 +365,7 @@ def cmd_add_batch(args):
                 allow_urp_hdrp=args.allow_urp_hdrp,
                 approve_shader_upgrade=args.approve_shared_shader_upgrade,
                 workspace=args.workspace, run_id=getattr(args, 'run_id', None),
-                forbidden_tokens=_forbidden_token_args(args),
+                forbidden_tokens=forbidden_tokens,
             )
             results.append(_add_batch_entry(source_path, rep))
         except M15Error as exc:
@@ -321,9 +382,10 @@ def cmd_add_batch(args):
     batch_status = 'PASSED' if results and all(r.get('status') in success_statuses for r in results) else 'FAILED'
     summary = {
         'schema_version': 1,
-        'operation': 'add-batch',
+        'operation': 'add',
         'batch_status': batch_status,
         'dry_run': bool(args.dry_run),
+        'recursive': recursive,
         'mode': mode,
         'target': _rel_display(target),
         'no_writes_performed': bool(args.dry_run),
@@ -338,7 +400,6 @@ def cmd_add_batch(args):
         summary['summary_path'] = None
     print(json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False))
     return 0 if batch_status == 'PASSED' else 1
-
 
 def cmd_cache_info(args):
     try:
@@ -389,32 +450,61 @@ def _forbidden_token_args(args):
     return values or None
 
 
-def build_parser():
-    p = argparse.ArgumentParser(
-        prog='character_pipeline', description='M8 Character Integration Automation CLI',
-        epilog='Exit codes: 0 success, 1 pipeline/validation failure, 2 CLI/config/usage error. '
-               'Global options --defaults PATH, --json-errors and --workspace PATH may appear before or after the subcommand.')
-    p.add_argument('--version', action='version', version='character_pipeline 1.0.0')
-    p.add_argument('--defaults', metavar='PATH',
-                   help='partial defaults override JSON (deep-merged over packaged defaults; relative paths resolve against this file)')
-    p.add_argument('--json-errors', action='store_true',
-                   help='on failure print one JSON error object to stdout and keep stderr quiet')
-    p.add_argument('--workspace', metavar='PATH', help=WORKSPACE_HELP)
-    sub = p.add_subparsers(dest='command', required=True)
+def _add_costume_parser(sp, *, include_single_output_options):
+    sp.add_argument('sources', nargs='*', metavar='SOURCE',
+                    help='costume source directory(ies) containing exact standard or HQ-only AssetBundles')
+    sp.add_argument('--sources', dest='sources_option', nargs='+', default=[], metavar='SOURCE',
+                    help='one or more costume source directories (identical to positional SOURCE arguments)')
+    sp.add_argument('--recursive', action='store_true',
+                    help='recursively discover costume source directories containing .unity3d bundles under each SOURCE')
+    g = sp.add_mutually_exclusive_group(required=False)
+    g.add_argument('--project', help='shared project target (default: <workspace>/projects/shared_unity_project)')
+    g.add_argument('--export-to', help='export Unity asset folder into this existing Unity project instead of syncing')
+    _add_workspace_option(sp)
+    sp.add_argument('--run-id', help='per-costume workspace run id (default: add_shared / add_export)')
+    sp.add_argument('--enable-base', action='store_true', help='opt in to Base variant for standard source packages')
+    sp.add_argument('--dry-run', action='store_true', help='read-only plan for every source; no prompts and no target/config/summary writes')
+    sp.add_argument('--overwrite', action='store_true', help='allow replacing existing same-costume target folder(s)')
+    sp.add_argument('--yes', '-y', action='store_true', help='confirm general add decisions non-interactively (does not approve inferred bindings)')
+    sp.add_argument('--approve-inferred-binding', action='append', default=[], metavar='MATERIAL.PROPERTY=TEXTURE',
+                    help='explicit separate approval for an inferred texture binding (repeatable)')
+    sp.add_argument('--allow-urp-hdrp', action='store_true', help='explicit override allowing export/sync into URP/HDRP/unknown SRP target with Built-in shaders')
+    sp.add_argument('--approve-shared-shader-upgrade', action='store_true',
+                    help='approve upgrading differing shared export shader files and validating all exported costumes')
+    sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
+                    help='explicit human-reviewed forbidden token for generated config(s) (repeatable)')
+    sp.add_argument('--no-forbidden-tokens', action='store_true',
+                    help='explicitly approve an empty forbidden-token list for generated config(s)')
+    if include_single_output_options:
+        sp.add_argument('--work-dir', help='isolated per-costume work directory (single explicit source only)')
+        sp.add_argument('--config-out', help='approved config path (single explicit source only)')
+        sp.add_argument('--report-out', help='optional JSON report output path outside target project (single explicit source only)')
+    return sp
+
+
+_MANUAL_COMMAND_NAMES = frozenset({
+    'discover', 'plan', 'batch', 'validate', 'init-config', 'run',
+    'shared-init', 'shared-sync', 'shared-plan', 'shared-remove',
+    'shared-validate', 'shared-upgrade',
+})
+
+
+def _add_global_passthrough_options(parser):
+    parser.add_argument('--defaults', metavar='PATH', default=argparse.SUPPRESS,
+                        help='partial defaults override JSON (same as global --defaults)')
+    parser.add_argument('--json-errors', action='store_true', default=argparse.SUPPRESS,
+                        help='on failure print one JSON error object to stdout and keep stderr quiet')
+    opts = {opt for action in parser._actions for opt in action.option_strings}
+    if '--workspace' not in opts:
+        parser.add_argument('--workspace', default=argparse.SUPPRESS, help=WORKSPACE_HELP)
+
+
+def _add_manual_commands(sub):
     sp = sub.add_parser('discover', help='discover source bundles and print inventory (read-only)')
     sp.add_argument('source'); sp.set_defaults(func=cmd_discover)
     sp = sub.add_parser('plan', help='validate config(s) and print dry-run plan without writing outputs')
     sp.add_argument('--config', action='append', required=True)
     sp.set_defaults(func=cmd_plan)
-    sp = sub.add_parser('run', help='run pipeline for one config')
-    sp.add_argument('--config', required=True); sp.add_argument('--output', help='explicit output run directory (default: <workspace>/runs/<costume>/<run_id>)')
-    sp.add_argument('--run-id'); _add_workspace_option(sp)
-    sp.add_argument('--from', dest='from_stage', choices=STAGE_ORDER); sp.add_argument('--to', dest='to_stage', choices=STAGE_ORDER)
-    sp.add_argument('--scheduler', choices=['linear', 'dag'], default='linear',
-                    help='stage scheduler: linear (default, fail-fast) or dag (dependency-based parallel workers)')
-    sp.add_argument('--workers', type=int, default=None, help='max parallel stages for --scheduler=dag (default: 2)')
-    sp.add_argument('--overwrite', action='store_true'); sp.add_argument('--resume', action='store_true')
-    sp.set_defaults(func=cmd_run)
     sp = sub.add_parser('batch', help='run multiple configs; one failure does not stop others')
     sp.add_argument('--configs', nargs='+', required=True); sp.add_argument('--output-root', help='explicit output root (default: <workspace>/runs)')
     _add_workspace_option(sp)
@@ -438,55 +528,15 @@ def build_parser():
     sp.add_argument('--no-forbidden-tokens', action='store_true',
                     help='explicitly approve an empty forbidden-token list')
     sp.set_defaults(func=cmd_init_config)
-    # M14 shared Unity project commands
-    sp = sub.add_parser('add', help='one-step add a costume: detect profile, draft config, confirm, sync or export')
-    sp.add_argument('source', help='costume source directory containing exact standard or HQ-only AssetBundles')
-    g = sp.add_mutually_exclusive_group(required=False)
-    g.add_argument('--project', help='shared project target (default: <workspace>/projects/shared_unity_project)')
-    g.add_argument('--export-to', help='export Unity asset folder into this existing Unity project instead of syncing (default: <workspace>/projects/export_project)')
-    _add_workspace_option(sp)
-    sp.add_argument('--run-id', help='workspace run id (default: add_shared / add_export)')
-    sp.add_argument('--enable-base', action='store_true', help='opt in to Base variant for standard source package')
-    sp.add_argument('--dry-run', action='store_true', help='read-only plan; no prompts and no target writes')
-    sp.add_argument('--overwrite', action='store_true', help='allow replacing existing same-costume target folder')
-    sp.add_argument('--yes', '-y', action='store_true', help='confirm general add decisions non-interactively (does not approve inferred bindings)')
-    sp.add_argument('--approve-inferred-binding', action='append', default=[], metavar='MATERIAL.PROPERTY=TEXTURE',
-                    help='explicit separate approval for one inferred texture binding (repeatable)')
-    sp.add_argument('--allow-urp-hdrp', action='store_true', help='explicit override allowing export/sync into URP/HDRP/unknown SRP target with Built-in shaders')
-    sp.add_argument('--approve-shared-shader-upgrade', action='store_true',
-                    help='approve upgrading differing shared export shader files and validating all exported costumes')
-    sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
-                    help='explicit human-reviewed forbidden token for generated config (repeatable; resolves placeholder on single-costume workspaces)')
-    sp.add_argument('--no-forbidden-tokens', action='store_true',
-                    help='explicitly approve an empty forbidden-token list for generated config')
-    sp.add_argument('--work-dir', help='isolated per-costume work directory (outside target project)')
-    sp.add_argument('--config-out', help='approved config path (default: outside target project)')
-    sp.add_argument('--report-out', help='optional JSON report output path outside target project')
-    sp.set_defaults(func=cmd_add)
-    sp = sub.add_parser('add-batch', help='one-step add multiple costumes; one failure does not stop others')
-    sp.add_argument('sources', nargs='*', metavar='SOURCE',
-                    help='costume source directories containing exact standard or HQ-only AssetBundles')
-    sp.add_argument('--sources', dest='sources_option', nargs='+', default=[], metavar='SOURCE',
-                    help='one or more costume source directories (identical to positional SOURCE arguments)')
-    g = sp.add_mutually_exclusive_group(required=False)
-    g.add_argument('--project', help='shared project target (default: <workspace>/projects/shared_unity_project)')
-    g.add_argument('--export-to', help='export Unity asset folder into this existing Unity project instead of syncing')
-    _add_workspace_option(sp)
-    sp.add_argument('--run-id', help='per-costume workspace run id (default: add_shared / add_export)')
-    sp.add_argument('--enable-base', action='store_true', help='opt in to Base variant for standard source packages')
-    sp.add_argument('--dry-run', action='store_true', help='read-only plan for every source; no target/config/summary writes')
-    sp.add_argument('--overwrite', action='store_true', help='allow replacing each existing same-costume target folder')
-    sp.add_argument('--yes', '-y', action='store_true', help='confirm general add decisions non-interactively (does not approve inferred bindings)')
-    sp.add_argument('--approve-inferred-binding', action='append', default=[], metavar='MATERIAL.PROPERTY=TEXTURE',
-                    help='explicit separate approval for an inferred texture binding (repeatable)')
-    sp.add_argument('--allow-urp-hdrp', action='store_true', help='explicit override allowing export/sync into URP/HDRP/unknown SRP target with Built-in shaders')
-    sp.add_argument('--approve-shared-shader-upgrade', action='store_true',
-                    help='approve upgrading differing shared export shader files and validating all exported costumes')
-    sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
-                    help='explicit human-reviewed forbidden token for generated configs (repeatable)')
-    sp.add_argument('--no-forbidden-tokens', action='store_true',
-                    help='explicitly approve an empty forbidden-token list for generated configs')
-    sp.set_defaults(func=cmd_add_batch)
+    sp = sub.add_parser('run', help='run pipeline for one config')
+    sp.add_argument('--config', required=True); sp.add_argument('--output', help='explicit output run directory (default: <workspace>/runs/<costume>/<run_id>)')
+    sp.add_argument('--run-id'); _add_workspace_option(sp)
+    sp.add_argument('--from', dest='from_stage', choices=STAGE_ORDER); sp.add_argument('--to', dest='to_stage', choices=STAGE_ORDER)
+    sp.add_argument('--scheduler', choices=['linear', 'dag'], default='linear',
+                    help='stage scheduler: linear (default, fail-fast) or dag (dependency-based parallel workers)')
+    sp.add_argument('--workers', type=int, default=None, help='max parallel stages for --scheduler=dag (default: 2)')
+    sp.add_argument('--overwrite', action='store_true'); sp.add_argument('--resume', action='store_true')
+    sp.set_defaults(func=cmd_run)
     sp = sub.add_parser('shared-init', help='initialize one shared Unity project for multiple costumes')
     sp.add_argument('--project')
     _add_workspace_option(sp)
@@ -509,22 +559,6 @@ def build_parser():
     sp = sub.add_parser('shared-validate', help='validate shared project and all installed costumes')
     sp.add_argument('--project'); _add_workspace_option(sp); sp.add_argument('--costume')
     sp.set_defaults(func=cmd_shared_validate)
-    sp = sub.add_parser('doctor', help='read-only environment, tool, template, and source diagnostics')
-    sp.add_argument('--config', help='optional config JSON to validate and use for source/tool resolution')
-    sp.add_argument('--source', help='optional costume source directory to inspect')
-    sp.add_argument('--json', action='store_true', help='print structured JSON report')
-    sp.set_defaults(func=cmd_doctor)
-    sp = sub.add_parser('cache-info', help='report workspace cache entries and apparent/allocated sizes (read-only)')
-    _add_workspace_option(sp)
-    sp.set_defaults(func=cmd_cache_info)
-    sp = sub.add_parser('cache-prune', help='dry-run or explicitly delete regenerable workspace cache entries')
-    _add_workspace_option(sp)
-    prune_mode = sp.add_mutually_exclusive_group()
-    prune_mode.add_argument('--dry-run', action='store_true', help='report candidates without deleting (default)')
-    prune_mode.add_argument('--apply', action='store_true', help='actually delete selected cache entries')
-    sp.add_argument('--costume', help='limit pruning to one costume id')
-    sp.add_argument('--run-id', help='limit pruning to one run id')
-    sp.set_defaults(func=cmd_cache_prune)
     sp = sub.add_parser('shared-upgrade', help='plan/apply/rollback shared code and shader payload upgrades')
     sp.add_argument('--project'); _add_workspace_option(sp)
     g = sp.add_mutually_exclusive_group()
@@ -541,19 +575,80 @@ def build_parser():
             args.backup = None
         return cmd_shared_upgrade(args)
     sp.set_defaults(func=_upgrade_action)
-    # Allow the global --defaults / --json-errors options after the subcommand too.
-    for child in sub.choices.values():
-        child.add_argument('--defaults', metavar='PATH', default=argparse.SUPPRESS,
-                           help='partial defaults override JSON (same as global --defaults)')
-        child.add_argument('--json-errors', action='store_true', default=argparse.SUPPRESS,
-                           help='on failure print one JSON error object to stdout and keep stderr quiet')
-        child_opts = {opt for action in child._actions for opt in action.option_strings}
-        if '--workspace' not in child_opts:
-            child.add_argument('--workspace', default=argparse.SUPPRESS, help=WORKSPACE_HELP)
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog='character_pipeline', description='M8 Character Integration Automation CLI',
+        epilog='Exit codes: 0 success, 1 pipeline/validation failure, 2 CLI/config/usage error. '
+               'Global options --defaults PATH, --json-errors and --workspace PATH may appear before or after the subcommand. '
+               'Secondary/manual commands live under the "manual" subcommand; legacy direct command names are also accepted.')
+    p.add_argument('--version', action='version', version='character_pipeline 1.0.0')
+    p.add_argument('--defaults', metavar='PATH',
+                   help='partial defaults override JSON (deep-merged over packaged defaults; relative paths resolve against this file)')
+    p.add_argument('--json-errors', action='store_true',
+                   help='on failure print one JSON error object to stdout and keep stderr quiet')
+    p.add_argument('--workspace', metavar='PATH', help=WORKSPACE_HELP)
+    sub = p.add_subparsers(dest='command', required=True)
+    # Main commands.
+    sp = sub.add_parser('add', help='one-step add one or more costumes: detect profile, draft config, confirm, sync or export')
+    _add_costume_parser(sp, include_single_output_options=True)
+    sp.set_defaults(func=cmd_add)
+    sp = sub.add_parser('doctor', help='read-only environment, tool, template, and source diagnostics')
+    sp.add_argument('--config', help='optional config JSON to validate and use for source/tool resolution')
+    sp.add_argument('--source', help='optional costume source directory to inspect')
+    sp.add_argument('--json', action='store_true', help='print structured JSON report')
+    sp.set_defaults(func=cmd_doctor)
+    sp = sub.add_parser('cache-info', help='report workspace cache entries and apparent/allocated sizes (read-only)')
+    _add_workspace_option(sp)
+    sp.set_defaults(func=cmd_cache_info)
+    sp = sub.add_parser('cache-prune', help='dry-run or explicitly delete regenerable workspace cache entries')
+    _add_workspace_option(sp)
+    prune_mode = sp.add_mutually_exclusive_group()
+    prune_mode.add_argument('--dry-run', action='store_true', help='report candidates without deleting (default)')
+    prune_mode.add_argument('--apply', action='store_true', help='actually delete selected cache entries')
+    sp.add_argument('--costume', help='limit pruning to one costume id')
+    sp.add_argument('--run-id', help='limit pruning to one run id')
+    sp.set_defaults(func=cmd_cache_prune)
+    manual = sub.add_parser('manual', help='secondary/manual commands: discover, plan, batch, validate, init-config, run, shared-*')
+    manual_sub = manual.add_subparsers(dest='command', required=True, title='manual commands')
+    _add_manual_commands(manual_sub)
+    # Allow global --defaults / --json-errors / --workspace options after subcommands too.
+    _add_global_passthrough_options(manual)
+    for child in manual_sub.choices.values():
+        _add_global_passthrough_options(child)
+    for name, child in sub.choices.items():
+        if name == 'manual':
+            continue
+        _add_global_passthrough_options(child)
     return p
+
+
+def _normalize_legacy_argv(argv):
+    """Map legacy top-level secondary commands to ``manual <command>``."""
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ('--defaults', '--workspace'):
+            i += 2
+            continue
+        if tok.startswith('--defaults=') or tok.startswith('--workspace='):
+            i += 1
+            continue
+        if tok == '--json-errors':
+            i += 1
+            continue
+        if tok in ('-h', '--help', '--version'):
+            return list(argv)
+        if not tok.startswith('-') and tok in _MANUAL_COMMAND_NAMES:
+            return list(argv[:i]) + ['manual'] + list(argv[i:])
+        return list(argv)
+    return list(argv)
 
 def main(argv=None):
     global _JSON_ERRORS
+    argv = list(sys.argv[1:] if argv is None else argv)
+    argv = _normalize_legacy_argv(argv)
     p = build_parser(); args = p.parse_args(argv)
     override = getattr(args, 'defaults', None)
     previous = os.environ.get(DEFAULTS_ENV)

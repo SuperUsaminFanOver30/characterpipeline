@@ -188,7 +188,10 @@ $src = 'C:\path\to\models\<Character>\<Costume>'
 & $cp --workspace $ws add $src --export-to 'C:\Unity\MyProject' --yes
 
 # Batch multiple costumes; continues after per-source failures
-& $cp --workspace $ws add-batch "C:\path\CharacterA\CostumeA" "C:\path\CharacterB\CostumeB" --yes
+& $cp --workspace $ws add "C:\path\CharacterA\CostumeA" "C:\path\CharacterB\CostumeB" --yes
+
+# Recursively discover every costume directory under a models root
+& $cp --workspace $ws add --recursive 'C:\path\models' --yes
 ```
 
 On a first run with no other characters/configs available, approve the forbidden-token decision explicitly instead of editing JSON by hand:
@@ -203,7 +206,7 @@ On a first run with no other characters/configs available, approve the forbidden
 
 ### Debugging / inspection commands
 
-The other commands exist mainly for debugging, inspection, and manual control; you do not need them for normal `add` usage:
+The other commands exist mainly for debugging, inspection, and manual control; they live under `manual` (legacy direct names remain accepted):
 
 - `doctor` — read-only environment/tool/config health check (run this first when something fails).
 - `discover <source>` — inspect source bundle inventory only.
@@ -218,7 +221,7 @@ The other commands exist mainly for debugging, inspection, and manual control; y
 When manually reviewing a generated config, remember to resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder (most commonly `validation.forbidden_tokens`) and save UTF-8 without BOM. Validate the workspace after an `add` with:
 
 ```powershell
-& $cp shared-validate --project (Join-Path $ws 'projects\shared_unity_project')
+& $cp manual shared-validate --project (Join-Path $ws 'projects\shared_unity_project')
 # Script path: scripts/validate_workspace.py
 python scripts\validate_workspace.py --workspace $ws
 ```
@@ -267,7 +270,7 @@ character_pipeline doctor
 character_pipeline --workspace /path/to/workspace add "<source>" --yes --no-forbidden-tokens
 ```
 
-For manual inspection/debugging only, `init-config`, `plan`, `run`, and `discover` are also available; check a config with `character_pipeline plan --config workspace/configs/<costume>/approved.json`.
+Secondary/manual commands (`discover`, `plan`, `batch`, `validate`, `init-config`, `run`, `shared-*`) are grouped under `manual`; legacy direct command names still work. Check a config with `character_pipeline manual plan --config workspace/configs/<costume>/approved.json`.
 
 The existing Windows sections above describe all configuration fields in more detail.
 
@@ -278,7 +281,7 @@ The existing Windows sections above describe all configuration fields in more de
 
 ## Documentation
 
-- [`docs/add-costume.md`](docs/add-costume.md) — one-step `add`/`add-batch`, manual approvals, overwrite/lock rules, export mode
+- [`docs/add-costume.md`](docs/add-costume.md) — one-step `add` (single, batch, `--recursive`), manual approvals, overwrite/lock rules, export mode
 - [`docs/workspace-and-commands.md`](docs/workspace-and-commands.md) — workspace layout, commands, exit codes/resume, cache info/prune, validation
 - [`docs/configuration.md`](docs/configuration.md) — defaults override precedence, config model, `init-config`, variants, texture bindings, shader registry
 - [`docs/shared-project.md`](docs/shared-project.md) — shared Unity project lifecycle, migration, drift, upgrade/rollback

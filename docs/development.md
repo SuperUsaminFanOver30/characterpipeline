@@ -72,7 +72,7 @@ Tests include invalid config/duplicate mapping/resume-mismatch/batch-failure beh
 - **M12/M12b** — explicit HQ-only source profile and variant-aware ColorBlend texture binding policy (see `configuration.md`).
 - **M13** — configuration deduplication/derived aliases and bundled Unity template project (see `configuration.md`).
 - **M14** — shared Unity project lifecycle, migration, drift policy, backup/rollback (see `shared-project.md`).
-- **M15** — one-step `add`/`add-batch` workflow and direct asset export mode (see `add-costume.md`).
+- **M15** — one-step `add` workflow (single, batch, `--recursive`) and direct asset export mode (see `add-costume.md`).
 - **M17** — configurable workspace layout and run/cache paths (see `workspace-and-commands.md`).
 - **P3-3** — read-only cache inventory and explicit `--apply` pruning (see `workspace-and-commands.md`).
 

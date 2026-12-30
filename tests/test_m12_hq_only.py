@@ -290,9 +290,9 @@ def config_from_report_matches(draft, report):
     def test_cli_variant_profile_option(self):
         from character_pipeline.cli import build_parser
         p = build_parser()
-        a = p.parse_args(['init-config', '--source', 's', '--output', 'o', '--variant-profile', 'hq-only'])
+        a = p.parse_args(['manual', 'init-config', '--source', 's', '--output', 'o', '--variant-profile', 'hq-only'])
         self.assertEqual(a.variant_profile, 'hq-only')
-        b = p.parse_args(['init-config', '--source', 's', '--output', 'o'])
+        b = p.parse_args(['manual', 'init-config', '--source', 's', '--output', 'o'])
         self.assertEqual(b.variant_profile, 'standard')
 
 
