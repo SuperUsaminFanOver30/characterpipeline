@@ -1,0 +1,388 @@
+{
+  "schema_version": 1,
+  "registry_id": "character_neutral_shader_registry",
+  "description": "Shared neutral shader template registry. Configurations select a template set via shader_template_set; no character names are encoded in template selection logic.",
+  "template_sets": {
+    "character_neutral_v1": {
+      "description": "M8 baseline 7-template neutral set used by Kamiya Nao and Abe Nana (APPROXIMATE reconstructions).",
+      "status": "APPROXIMATE",
+      "templates": [
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaDefault"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaDefault",
+          "template_file": "Cygames_CharaDefault.shader",
+          "status": "APPROXIMATE",
+          "notes": "Neutral reconstruction, not original proprietary source; compiled/test status NOT_TESTED in container unless externally confirmed."
+        },
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaDefaultNoOutLine"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaDefaultNoOutLine",
+          "template_file": "Cygames_CharaDefaultNoOutLine.shader",
+          "status": "APPROXIMATE"
+        },
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaDefaultRich"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaDefaultRich",
+          "template_file": "Cygames_CharaDefaultRich.shader",
+          "status": "APPROXIMATE"
+        },
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaMayu"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaMayu",
+          "template_file": "Cygames_CharaMayu.shader",
+          "status": "APPROXIMATE"
+        },
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaMayuRich"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaMayuRich",
+          "template_file": "Cygames_CharaMayuRich.shader",
+          "status": "APPROXIMATE"
+        },
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/Transparent2Tex"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/Transparent2Tex",
+          "template_file": "Cygames_Transparent2Tex.shader",
+          "status": "APPROXIMATE"
+        },
+        {
+          "source_names": [
+            "Unlit/Texture",
+            "Character/Fallback/UnlitTexture"
+          ],
+          "template_shader_name": "Character/Fallback/UnlitTexture",
+          "template_file": "UnlitTexture.shader",
+          "status": "APPROXIMATE",
+          "notes": "Namespaced fallback name; source alias Unlit/Texture mapped to this neutral fallback template."
+        }
+      ]
+    },
+    "character_neutral_v2": {
+      "description": "M8.1 extension of v1 with the APPROXIMATE Cygames/3DLive/Chara/CharaTexLuminous reconstruction.",
+      "extends": "character_neutral_v1",
+      "status": "APPROXIMATE",
+      "templates": [
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaTexLuminous"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaTexLuminous",
+          "template_file": "Cygames_CharaTexLuminous.shader",
+          "status": "APPROXIMATE",
+          "confirmed_behavior": [
+            "ShaderLab name Cygames/3DLive/Chara/CharaTexLuminous and 32-property source union names preserved",
+            "Opaque render state: Blend One Zero, ZWrite On, ZTest LEqual, Cull Back, Queue Geometry-1, RenderType Opaque",
+            "Stencil properties _StencilValue/_StencilComparison/_StencilPassOperation",
+            "Parsed source passes: main pass + ShadowCaster; fallback CharaDefaultNoOutLine",
+            "No separate emission texture property exists; source luminous materials bind _MainTex and _OutlineTex to same diffuse opaque RGB texture; _ControlMap unset/default"
+          ],
+          "inferred_behavior": [
+            "Luminous contribution is driven by _MainTex channels; _lumChGColor description 'ChannelG color' suggests G-channel weighting",
+            "_lumBaseColor, _lumRange, _lumHighLight, _lumScroll/_lumScrRev/_lumScrSpd/_lumScrPos and curve properties are material controls",
+            "Base shading is lit while luminous term is additive/emissive"
+          ],
+          "unknown_behavior": [
+            "Exact proprietary channel/curve/UV math; _lumCurveCtrlPt* curve mapping not reproduced",
+            "Bloom/HDR/post-processing dependency not modeled",
+            "Exact source outline pass implementation and _bRich lighting details unknown; outline/shadow passes are approximations",
+            "Material-serialized _EmissionColor is not declared by parsed source shader metadata and is not used as emission control"
+          ],
+          "notes": "Authored ShaderLab approximation based on M9 shader investigation; NOT original source, NOT COMPILED/TESTED in Unity Editor unless externally confirmed; confirmed vs inferred behavior kept separate in registry metadata and REPORT."
+        }
+      ]
+    },
+    "character_neutral_v3": {
+      "description": "Approved M16/M17 extension of character_neutral_v2 adding the APPROXIMATE Cygames/3DLive/Chara/CharaTexFlake reconstruction for Shimmering Star Empress.",
+      "extends": "character_neutral_v2",
+      "status": "APPROXIMATE",
+      "templates": [
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaTexFlake"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaTexFlake",
+          "template_file": "Cygames_CharaTexFlake.shader",
+          "status": "APPROXIMATE",
+          "confirmed_behavior": [
+            "ShaderLab name Cygames/3DLive/Chara/CharaTexFlake; source declared properties and material-serialized compatibility fields preserved; fallback CharaDefaultNoOutLine",
+            "Opaque render state: Blend One Zero, ZWrite On, ZTest LEqual, Cull Back, Queue Geometry-1, RenderType Opaque; main + ShadowCaster passes",
+            "Stencil properties _StencilValue/_StencilComparison/_StencilPassOperation with effective defaults Ref 127 / Comp Always (8) / Pass Replace (2); shadow caster Offset 1,1 and Comp Always / Pass Keep",
+            "Source material mt_body3102_lum_hq values/keywords preserved during material export (including _StencilValue 127, _flakeDecrease 0.22, _flakeIntensity 1.7, _flakePower 2, _flakeColor, _MainTex/_SpecTex/_ControlMap bindings)",
+            "Flake contribution is a separate bounded additive term: _flakeIntensity 0 leaves base+luminous unchanged and the capped dark-headroom weighting prevents dark-input blow-out to solid white"
+          ],
+          "inferred_behavior": [
+            "_SpecTex is treated as the flake highlight pattern and _flakeColor/_flakeIntensity/_flakePower/_flakeDecrease shape the separate flake term",
+            "_ControlMap masking is INFERRED: channel/UV semantics are unverified; a conservative max-RGB mask is applied only to the separate flake term",
+            "Base toon shading reuses the neutral CharacterCommon approximation; luminous term follows the conservative CharaTexLuminous G-channel approximation; _bRich adds a neutral rim term",
+            "Single-pass stereo macros (UNITY_VERTEX_INPUT_INSTANCE_ID/UNITY_VERTEX_OUTPUT_STEREO/UNITY_SETUP_INSTANCE_ID/UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO/UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX) included in main and shadow passes for stereo compatibility"
+          ],
+          "unknown_behavior": [
+            "Exact original proprietary compiled math, _ControlMap channel/UV semantics and _SpecTex flake mask formula are unknown",
+            "Exact luminous formula, _lumCurveCtrlPt* curve mapping, rim/env/heightlight interplay and HDR/bloom dependency are not reproduced",
+            "Unity Editor shader compilation, single-pass stereo rendering, runtime appearance and visual equivalence are NOT_TESTED"
+          ],
+          "d3d_static_review": [
+            "Review report: research/chara_tex_flake/D3D_STATIC_REVIEW.md",
+            "Uses target 3.5 + multi_compile_instancing for stereo/instancing on D3D11; static review only, NOT_COMPILED",
+            "Residual static risks: _WorldSpaceCameraPos per-eye handling in stereo instancing, float stencil property conversion to D3D11 integer stencil state, polygon Offset 1,1 unit differences, fixed/half precision and branching behavior, UV/scroll precision, and shader_feature keyword stripping"
+          ],
+          "notes": "Approved neutral approximation based on research/chara_tex_flake; NOT original source; NOT COMPILED/TESTED in Unity Editor; Unity and visual checks NOT_TESTED; confirmed vs inferred/unknown behavior kept separate."
+        }
+      ]
+    },
+    "character_neutral_v4": {
+      "description": "Approved M17 extension of character_neutral_v3 adding the APPROXIMATE Cygames/3DLive/Chara/CharaTexDistortion reconstruction (approved with verified vector component mapping, disabled-layer isolation, headroom-bounded output, and explicit unsupported blend-mode rejection).",
+      "extends": "character_neutral_v3",
+      "status": "APPROXIMATE",
+      "templates": [
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaTexDistortion"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaTexDistortion",
+          "template_file": "Cygames_CharaTexDistortion.shader",
+          "status": "APPROXIMATE",
+          "confirmed_behavior": [
+            "ShaderLab name Cygames/3DLive/Chara/CharaTexDistortion; canonical shared-library 29-property union preserved; fallback Cygames/3DLive/Chara/CharaDefaultNoOutLine; single parsed Main pass; LOD 0; baked shader; no non-modifiable textures",
+            "SubShader tags Chara=MyShadow, Mirror=Chara, QUEUE=Geometry-1, RenderType=Opaque; opaque render state Blend One Zero, ZWrite On, ZTest LEqual, Cull Back, Offset 0,0, ZClip On, AlphaToMask Off, ColorMask RGBA",
+            "Stencil state effective Ref 127 (_StencilValue material value 127), Comp Always (8), Pass Replace (2), Fail/ZFail Keep; read/write masks 255; stripped embedded variants use literal Comp 8/Pass 2 with same effective state",
+            "12 material occurrences across 9 costumes (8 characters), all locally resolving this shader; all 12 bind _MainTex/_SpecTex/_ControlMap resolved with scale 1,1 offset 0,0; all 12 preserve _StencilValue 127, _distortionAmount, _blendMode, _luminousSwitch and layer/color controls",
+            "Material-serialized source values and compatibility fields (45 extra serialized property names beyond canonical 29) preserved; no unset or unresolved texture bindings",
+            "Raw source metadata: _layerR/_layerG/_layerB are Vector properties described as 'Scroll(xy), Tiling(zw)' with default (0,0,1,1); raw material m_Colors stores these Vector4 values as r,g,b,a. Pass keyword table includes separate USE_LAYER_G and USE_LAYER_B keywords"
+          ],
+          "inferred_behavior": [
+            "_MainTex supplies diffuse/main layer; _SpecTex supplies secondary layer/distortion pattern; _ControlMap channels mask/weight the RGB layers",
+            "Verified material Vector4 component mapping: r=x, g=y, b=z, a=w; _layerR/G/B.x/.y are Scroll(x,y) and .z/.w are Tiling(z,w); _colorR/G/B tint layers; _distortionAmount scales a small UV distortion offset",
+            "Disabled layers add nothing: _layerG contributes only under USE_LAYER_G and _layerB only under USE_LAYER_B (separate shader_features); zero control mask or zero tint also yields zero; _layerR remains the base layer",
+            "Headroom-bounded output: base toon color + layer contribution + luminous contribution are each bounded per channel by remaining saturation headroom, so additive terms cannot blow out above 1.0 (final saturate retained)",
+            "_blendMode supports only canonical 0=ADDITIVE and 1=SOFT_ADDITIVE; other values are unsupported and must fail (registry material_value_constraints validation during material export plus magenta shader runtime sentinel rather than silent clamp)",
+            "_bLuminous/ENABLE_LUMINOUS, _luminousSwitch/_LUMINOUSSWITCH_ON, _luminousColor and color-typed _luminousPower gate/add a bounded luminous term; _Rim*/_HeightLight* follow neutral approximation; _UseFaceTex/_TexturePack/_RenderingOrder preserved as inferred controls",
+            "Single-pass stereo macros included as an implementation approximation (source metadata reports m_HasInstancingVariant=false)"
+          ],
+          "unknown_behavior": [
+            "Exact compiled shader math, _ControlMap/_SpecTex channel and UV semantics, distortion formula and layer composition order",
+            "Exact semantics of unsupported WEIGHT_ADDIDITVE/WEIGHT_MULTIPLY enum forms (rejected by this template), keyword prefix mapping, _UseFaceTex, _TexturePack, _RenderingOrder",
+            "Meaning/packing of color-typed _luminousPower and compatibility serialized fields (frame/track/pendulum fields)",
+            "HDR/bloom dependency, exact lighting/rim/luminous visuals, Unity compile/render/stereo/visual checks (NOT_TESTED)"
+          ],
+          "embedded_source_variants": [
+            "Canonical shared library 3d_shader02 + 5 embedded occurrences: 29 properties, keywords table 9 names",
+            "3 embedded occurrences: 29 properties, stripped keyword table empty",
+            "1 embedded occurrence (3d_md_body3756_hq): 27 properties, omits _StencilComparison/_StencilPassOperation, pass uses literal 8/2",
+            "2 embedded occurrences (3d_md_body2110_hq, 3d_md_body2904_hq): 26 properties, omits _RenderingOrder/_StencilComparison/_StencilPassOperation; _blendMode enum has 4 values including WEIGHT_ADDIDITVE spelling and WEIGHT_MULTIPLY (unsupported modes rejected)"
+          ],
+          "material_value_constraints": [
+            {
+              "property": "_blendMode",
+              "allowed_values": [
+                0,
+                1
+              ],
+              "default": 0,
+              "reason": "approximate template supports canonical ADDITIVE=0 and SOFT_ADDITIVE=1; unsupported WEIGHT/other values must fail"
+            }
+          ],
+          "notes": "Approved APPROXIMATE reconstruction installed as Cygames_CharaTexDistortion.shader in character_neutral_v4; extends approved character_neutral_v3 only (no chaining on unapproved proposals); existing costumes keep their current template sets. NOT original source; Unity compile/render/stereo/visual checks NOT_TESTED."
+        }
+      ]
+    },
+    "character_neutral_v5": {
+      "description": "Approved round-2 extension of character_neutral_v4 adding the APPROXIMATE Cygames/3DLive/Chara/CharaTexAnim reconstruction (with verified 7x3 atlas row direction and per-frame luminous bitmask).",
+      "extends": "character_neutral_v4",
+      "status": "APPROXIMATE",
+      "templates": [
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaTexAnim"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaTexAnim",
+          "template_file": "Cygames_CharaTexAnim.shader",
+          "status": "APPROXIMATE",
+          "confirmed_behavior": [
+            "ShaderLab name Cygames/3DLive/Chara/CharaTexAnim; custom editor CharaTexAnimShaderGUI; canonical 26-property shared form; fallback Cygames/3DLive/Chara/CharaDefaultNoOutLine; 2 parsed passes (Main + ShadowCaster); baked; no non-modifiable textures",
+            "14 material occurrences across 4 costumes/characters; only _MainTex set/resolved; all keywords observed MODE_FRAME _EMISSION (Abe), empty (Ichinose), ENABLE_LUMINOUS _RENDERINGORDER_DEFAULT _TEXTUREPACK_ORIGINAL (Jougasaki/Katagiri)",
+            "frameInfo=(width px, signed height px, cols, maxFrames) verified against exported base/HQ textures and decoded mesh UVs for all 14 material occurrences: Abe 125x8 row (8 hearts strip); Ichinose (0,0,1,1) static; Jougasaki anim1 128px x4 and anim2 192px x4; Katagiri 40px width, -250px signed row height, 21 frames (7 cols x3 rows). All frame predictions stay inside texture bounds",
+            "luminousSwitch masks observed: 0 (Abe/Jougasaki), 1 (Ichinose), 2097151=0x1FFFFF (Katagiri, all 21 frames)",
+            "Row direction verified for the 7x3 sheet (Katagiri / Innocence☆Engine, frameInfo=(40,-250,7,21), cols=7, maxFrames=21): frame index is row-major (row=floor(frame/cols)); rows progress downward in PNG image space (+250 PNG px) which decreases Unity V, so signed frameInfo.y=-250 is applied unchanged to yield row 0 PNG y 297.5..519, row 1 547.5..769, row 2/frame 20 797.5..1019; abs() must not be used."
+          ],
+          "inferred_behavior": [
+            "Animated submesh UVs are authored in frame 0; shader adds frame offset (col*width/texWidth, row*height/texHeight) using _MainTex_TexelSize and wraps time by maxFrames; static maxFrames<=1 has exactly zero offset; only the animated material/submesh UV region moves",
+            "luminousSwitch is a per-frame bitmask: bit N enables luminous on frameIdx N (0-based); implemented with integer shift/and after frame index calculation rather than saturate",
+            "Luminous base term headroom-capped; single-pass stereo macros included as implementation approximation"
+          ],
+          "unknown_behavior": [
+            "Exact original frame ordering assumptions beyond observed strips, timeSyncInfo/timeRangeInfo/track blending, rareFrameFlags/_frameOption/mode semantics, _UseFaceTex/_TexturePack/_RenderingOrder, custom editor, HDR/bloom; Unity compile/render/stereo/visual checks NOT_TESTED"
+          ],
+          "revision_checks": [
+            "research/chara_tex_anim/uv_texture_validation.json"
+          ]
+        }
+      ]
+    },
+    "character_neutral_v6": {
+      "description": "Approved round-2 extension of character_neutral_v5 adding the APPROXIMATE Cygames/3DLive/Chara/CharaTexColorBlend reconstruction with finite stepped tangent export flags and revised variant-aware approval for Chevalier of Dawn mt_body2710_ble_hq.",
+      "extends": "character_neutral_v5",
+      "status": "APPROXIMATE",
+      "templates": [
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaTexColorBlend"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaTexColorBlend",
+          "template_file": "Cygames_CharaTexColorBlend.shader",
+          "status": "APPROXIMATE",
+          "confirmed_behavior": [
+            "ShaderLab name Cygames/3DLive/Chara/CharaTexColorBlend; canonical 40-property form; custom editor CharaTexColorBlendShaderGUI; fallback Cygames/3DLive/Chara/CharaDefaultNoOutLine; single Main pass; baked; no non-modifiable textures",
+            "9 material occurrences across 4 costumes/characters; all keywords empty; Chevalier of Dawn material mt_body2710_ble_hq has _MainTex/_OutlineTex/_ControlMap all unset (PathID 0) in source; revised approval binds only _MainTex to tx_body2710_hq via variant-aware inference while _OutlineTex and _ControlMap remain unset",
+            "Raw material union curve re-check: Kirarin Holiday active curve points store literal string Infinity in .b/.a tangent components and finite .r/.g time/value; Chevalier and standard curves use finite .b/.a zero values",
+            "Export converts non-finite curve tangent components (.b/.a) to finite stepped flag 1.0 during material YAML generation; finite-zero tangents stay 0; no material or shader depends on infinity/non-finite values."
+          ],
+          "inferred_behavior": [
+            "Curve point = (time x/r, value y/g, tangent z/b, tangent w/a); non-finite tangent components are treated as stepped/hold keys (value holds until next key time then jumps), preserving Kirarin Holiday stepped color/luminous curves; finite-zero tangent segments use linear fallback",
+            "_MainTex base diffuse; _ControlMap masks only when _bMasking active; _clrStart/_clrEnd/_blendMode shape timed color blend; luminous driven by _lum* curves/_bLuminous; _bRich adds rim",
+            "Chevalier of Dawn mt_body2710_ble_hq is approved with explicit variant-aware inference: material belongs to the HQ model, _MainTex resolves to the unique matching HQ texture tx_body2710_hq after costume/UV0 checks, and _OutlineTex/_ControlMap remain SOURCE_UNSET; missing or ambiguous matching-variant textures fail REQUIRES_REVIEW with no cross-variant fallback; Unity visual validation remains NOT_TESTED"
+          ],
+          "unknown_behavior": [
+            "Exact compiled Hermite/tangent math for finite nonzero tangents (none observed; only 0 and Infinity appear), _blendInfo, _ControlMap channel semantics, Additive/Multiply mixing math, Infinity material export round-trip in Unity, rendered appearance with _MainTex=tx_body2710_hq and unset _OutlineTex/_ControlMap on Chevalier, keyword prefix mapping, HDR/bloom; Unity checks NOT_TESTED"
+          ],
+          "revision_checks": [
+            "research/chara_tex_color_blend/curve_validation.json"
+          ],
+          "approved_unset_texture_policies": [
+            {
+              "id": "chara_tex_colorblend_body_ble_maintex_variant_aware_v1",
+              "shader": "Cygames/3DLive/Chara/CharaTexColorBlend",
+              "material_pattern": "^mt_body(?P<costume_id>[0-9]+)_ble(?P<variant_suffix>_hq)?$",
+              "property": "_MainTex",
+              "texture_pattern": "tx_body{costume_id}{variant_suffix}",
+              "must_remain_unset": [
+                "_OutlineTex",
+                "_ControlMap"
+              ],
+              "variant_matching": "Material variant comes from the bundle (_hq => hq, otherwise base); material name suffix must agree. HQ material resolves only tx_body<costume>_hq; base material resolves only tx_body<costume>; no silent cross-variant fallback, including HQ_ONLY.",
+              "checks": [
+                "selected texture has exactly one occurrence in active (imported, non-ignored) bundles",
+                "material embedded costume id equals target costume id",
+                "material maps to exactly one renderer material slot with a decodable mesh submesh",
+                "decoded UV0 bounds are finite, non-degenerate and within [0,1]"
+              ],
+              "on_missing_or_ambiguous": "REQUIRES_REVIEW",
+              "approval_note": "Revised explicit human approval for Chevalier of Dawn mt_body2710_ble_hq -> _MainTex=tx_body2710_hq; _OutlineTex and _ControlMap stay unset. This policy does not auto-populate arbitrary missing _MainTex values; non-matching source-unset _MainTex materials fail REQUIRES_REVIEW. Unity visual validation remains NOT_TESTED."
+            }
+          ],
+          "stepped_tangent_export_policy": {
+            "applies_to": [
+              "_clrCurvePt1",
+              "_clrCurvePt2",
+              "_clrCurvePt3",
+              "_clrCurvePt4",
+              "_clrCurvePt5",
+              "_lumCurvePt1",
+              "_lumCurvePt2",
+              "_lumCurvePt3",
+              "_lumCurvePt4",
+              "_lumCurvePt5"
+            ],
+            "non_finite_components": [
+              "b",
+              "a"
+            ],
+            "finite_stepped_flag": 1.0,
+            "shader_detection": "abs(p.z) > 0.5 || abs(p.w) > 0.5",
+            "note": "Stage 04 converts non-finite tangent components (source string Infinity) to finite 1.0 during material YAML export. No material emits Infinity/Inf/NaN and the shader has no non-finite comparisons or infinity bounds."
+          }
+        }
+      ]
+    },
+    "character_neutral_v7": {
+      "description": "Approved round-2 extension of character_neutral_v6 adding the APPROXIMATE Cygames/3DLive/Chara/CharaTexScroll reconstruction (horizontal U-only scroll confined to the authored bottom UV band).",
+      "extends": "character_neutral_v6",
+      "status": "APPROXIMATE",
+      "templates": [
+        {
+          "source_names": [
+            "Cygames/3DLive/Chara/CharaTexScroll"
+          ],
+          "template_shader_name": "Cygames/3DLive/Chara/CharaTexScroll",
+          "template_file": "Cygames_CharaTexScroll.shader",
+          "status": "APPROXIMATE",
+          "confirmed_behavior": [
+            "ShaderLab name Cygames/3DLive/Chara/CharaTexScroll; canonical 22-property form across 3 parser occurrences identical; custom editor empty; fallback Cygames/3DLive/Chara/CharaDefaultNoOutLine; 1 SubShader, LOD 0, 2 passes (unnamed first/Main + ShadowCaster); baked; no non-modifiable textures",
+            "2 material occurrences (Abe Nana/Twilight Usamin body base + HQ), both _MainTex set; _SpecTex unset; material keywords APPENDLAYER_NONE DIRECTION_X ENABLE_LUMINOUS _TEXTUREPACK_ORIGINAL; direction=0 (X), appendLayer=0 (None), scrollSpeed=60, pendulumSpeed=60, scrollInfo=(0,0,0,-0.5)",
+            "Decoded M_Body mesh for base+HQ: material slot 0 maps to submesh 0 only, 160 triangles (global triangle indices 0..159, index buffer 0..479, bytes 0..959), vertex indices 0..161 base / 0..193 HQ; UV0 bbox u 0.00945..0.99109, v 0.00391..0.06205 (bottom strip ~5.8% texture height / ~60px), horizontally repeating trim; other submeshes use other materials"
+          ],
+          "inferred_behavior": [
+            "REVISED approximation confines animation to horizontal U offset inside the authored V band; V is never offset, preventing sampling of unrelated atlas art above v~0.062; U wraps with frac within the repeating trim",
+            "Only scroll material submesh UV region moves; static submeshes/materials unchanged; appendLayer=None with _SpecTex unset adds nothing; luminous bounded"
+          ],
+          "unknown_behavior": [
+            "Exact compiled scroll/pendulum equations, direction Y/pendulum V behavior intentionally not applied outside strip, scrollInfo.w=-0.5 semantics, append-layer semantics, _isRich/_UseFaceTex/_TexturePack/_RenderingOrder, keyword-prefix mapping, visual appearance; Unity checks NOT_TESTED"
+          ],
+          "revision_checks": [
+            "research/chara_tex_scroll/mesh_uv_usage.json"
+          ]
+        }
+      ]
+    },
+    "character_neutral_v8": {
+      "description": "Approved round-2 extension of character_neutral_v7 adding Unity built-in Standard shader mapping (no custom template file) and retaining VertexLit as a fallback name only (rejected mapping).",
+      "extends": "character_neutral_v7",
+      "status": "BUILTIN_MAPPING",
+      "templates": [
+        {
+          "source_names": [
+            "Standard"
+          ],
+          "template_shader_name": "Standard",
+          "builtin_shader_name": "Standard",
+          "builtin_shader_reference": {
+            "fileID": 46,
+            "guid": "0000000000000000f000000000000000",
+            "type": 0
+          },
+          "status": "BUILTIN",
+          "fallback_names": [
+            "VertexLit",
+            "Legacy Shaders/VertexLit"
+          ],
+          "fallback_only_names": [
+            "Legacy Shaders/VertexLit"
+          ],
+          "confirmed_behavior": [
+            "Source shader name Standard; 27 canonical Standard properties plus 5 source-serialized compatibility names preserved by material export; 2 SubShaders / 7 passes; fallback name VertexLit; exact Unity engine version UNKNOWN",
+            "5 material occurrences across 4 costumes: 4 Default-Material (stage/particle) and Kamiya Nao / Devilish Evening Party body_hq Default_Material; all 5 have all 9 texture slots unset; material values preserved (including body _Color gray 0.5 and _Glossiness 0)",
+            "Unity built-in Standard shader reference confirmed from existing template PrototypeGround.mat: fileID 46, guid 0000000000000000f000000000000000, type 0; no custom Standard template file is authored or copied"
+          ],
+          "inferred_behavior": [
+            "Map source Standard materials directly to the engine built-in Standard shader during material export; preserve all serialized property names/values and source-unset texture slots",
+            "Engine built-in Standard behavior (lighting/PBR/fallback) is authoritative; no approximation shader is authored"
+          ],
+          "unknown_behavior": [
+            "Exact Unity engine source/version and runtime visual appearance; Unity compile/import/render/visual checks remain NOT_TESTED"
+          ],
+          "rejected_fallback_only": [
+            {
+              "source_names": [
+                "Legacy Shaders/VertexLit"
+              ],
+              "status": "REJECTED",
+              "reason": "User decision: VertexLit is rejected as a mapping; keep the fallback name only, with no template file, no builtin material mapping, and no material occurrences."
+            }
+          ],
+          "notes": "Approved round-2 mapping: source Standard -> Unity built-in Standard. VertexLit rejected and retained only as a fallback name. No Standard.shader template is installed; existing costumes keep their current template sets. Unity checks NOT_TESTED."
+        }
+      ]
+    }
+  }
+}

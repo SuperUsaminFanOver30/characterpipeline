@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "pipeline_version": "1.0.0",
+  "names": {
+    "namespace": "CharacterPipeline"
+  },
+  "source": {
+    "shared_shader_root": "shaders"
+  },
+  "tools": {
+    "python": "python3",
+    "assetstudio_executable": "../AssetStudioModCli/AssetStudioModCLI",
+    "dotnet_root": "/usr/lib/dotnet",
+    "fbx_zlib_preload": "/usr/lib/x86_64-linux-gnu/libz.so.1",
+    "unity_project_template": "templates/unity_project",
+    "shader_template_dir": "templates/shaders",
+    "cs_template_dir": "templates/cs"
+  },
+  "materials": {
+    "neutral_include_name": "CharacterCommon.cginc",
+    "material_import_mode": 2
+  },
+  "blender": {
+    "primary_executable": "/opt/blender/5.3.1/blender",
+    "secondary_executable": "/opt/blender/4.5.17/blender",
+    "render_previews": true,
+    "preview_resolution": 512
+  },
+  "unity": {
+    "target_version": "2022.3.22f1",
+    "render_pipeline": "Built-in Render Pipeline",
+    "input_handler": "Input System Package (New)",
+    "camera": {
+      "margin": 1.12,
+      "height_offset": 0.08,
+      "position": [
+        0.0,
+        0.95,
+        -3.35
+      ],
+      "target": [
+        0.0,
+        0.85,
+        0.0
+      ],
+      "fov": 32.0
+    },
+    "ground_material": "Materials/PrototypeGround"
+  }
+}

@@ -1,0 +1,54 @@
+using UnityEditor;
+using UnityEngine;
+
+namespace __NAMESPACE__.EditorTools
+{
+    public static class CharacterPrefabBuilder
+    {
+        [MenuItem("M8 Pipeline/Rebuild Material Mappings and Prefabs")]
+        public static void RebuildAll()
+        {
+            CharacterMaterialSlotMappingFile mapping = CharacterMaterialMapping.Load();
+            if (mapping == null || mapping.variants == null)
+            {
+                return;
+            }
+            foreach (CharacterVariantMapping variantMapping in mapping.variants)
+            {
+                if (variantMapping == null)
+                {
+                    continue;
+                }
+                AssetDatabase.ImportAsset(variantMapping.fbxAssetPath, ImportAssetOptions.ForceUpdate);
+                GameObject model = AssetDatabase.LoadAssetAtPath<GameObject>(variantMapping.fbxAssetPath);
+                if (model == null)
+                {
+                    Debug.LogError("[M8] FBX model missing for prefab build: " + variantMapping.fbxAssetPath);
+                    continue;
+                }
+                string prefabFolder = System.IO.Path.GetDirectoryName(variantMapping.prefabAssetPath).Replace('\\', '/');
+                EnsureFolder(prefabFolder);
+                GameObject instance = Object.Instantiate(model);
+                instance.name = "__PREFIX___" + variantMapping.variant;
+                int applied = CharacterMaterialMapping.ApplyToInstance(instance, variantMapping);
+                PrefabUtility.SaveAsPrefabAsset(instance, variantMapping.prefabAssetPath);
+                Object.DestroyImmediate(instance);
+                Debug.Log("[M8] Rebuilt prefab " + variantMapping.prefabAssetPath + " with " + applied + " mapped material slots.");
+            }
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+        }
+
+        private static void EnsureFolder(string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || AssetDatabase.IsValidFolder(folder))
+            {
+                return;
+            }
+            string parent = System.IO.Path.GetDirectoryName(folder).Replace('\\', '/');
+            string name = System.IO.Path.GetFileName(folder);
+            EnsureFolder(parent);
+            AssetDatabase.CreateFolder(parent, name);
+        }
+    }
+}

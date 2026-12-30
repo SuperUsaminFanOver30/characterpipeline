@@ -1,0 +1,138 @@
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
+sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+
+from character_pipeline import cli
+from character_pipeline import unity_emit as UE
+from character_pipeline.config import load_config
+from character_pipeline.errors import (
+    CliUsageError, ConfigValidationError, PipelineError, PipelineStageError,
+    SourceAnalysisError, ToolExecutionError, ValidationFailedError, cli_exit_code,
+)
+from character_pipeline.m15_add import M15Error
+from character_pipeline.runner import run_pipeline
+from character_pipeline.shared_project import SharedProjectError
+
+
+class CSharpTemplateTokenTests(unittest.TestCase):
+    def _tokens(self, prefix='AbeNana'):
+        return {
+            '__NAMESPACE__': 'M8Prototype', '__CONTROLLER__': f'{prefix}PrototypeController',
+            '__BUILDER__': f'{prefix}SceneBuilder', '__PREFIX__': prefix,
+            '__SCENE_ROOT__': f'{prefix}_PrototypeRoot',
+            '__SCENE_PATH__': f'Assets/{prefix}/Scenes/{prefix}Prototype.unity',
+            '__BASE_SCENE_PATH__': f'Assets/{prefix}/Scenes/{prefix}Prototype_Base.unity',
+            '__GROUND_ASSET_PATH__': f'Assets/{prefix}/Resources/Materials/PrototypeGround.mat',
+            '__MAPPING_ASSET_PATH__': f'Assets/{prefix}/Resources/MaterialSlotMapping.json',
+            '__MODEL_ASSET_PREFIX__': f'Assets/{prefix}/Resources/Models/{prefix}_Integrated_',
+            '__REPRESENTATIVE_CLIPS_CS__': '                "clip1"',
+            '__FACIAL_POSE_ASSET_PATH__': f'Assets/{prefix}/Resources/Animations/facial_pose_data.json',
+            '__ROOT_BONE__': 'Position', '__MODEL_RESOURCE_HQ__': f'Models/{prefix}_Integrated_HQ',
+            '__CONTROLLER_GUID__': '0' * 32, '__REPRESENTATIVE_CLIP_LINES__': '  - clip1',
+        }
+
+    def test_profile_tokens_match_golden_standard_and_hq_only_cs_bytes(self):
+        base = ROOT / 'tools/character_pipeline/templates/cs'
+        cfg = {'names': {'asset_prefix': 'AbeNana', 'builder_class': 'AbeNanaSceneBuilder'}}
+        expected = {
+            ('CharacterMaterialSlotMap.cs.tmpl', 'standard'): '6356156a4980bc9513bac305395f6c37912eae242a71ba191003a3d21a18abbb',
+            ('CharacterMaterialSlotMap.cs.tmpl', 'hq_only'): 'ebc2f9d6973e91ff34f69a659fdc27e712b16d05b5f3c1ebb9a10541b2998e41',
+            ('CharacterSceneBuilder.cs.tmpl', 'standard'): 'e4012b87259a7c3b7dad0e9e5b445c63ce35269956b46f189cfc7540d07114f1',
+            ('CharacterSceneBuilder.cs.tmpl', 'hq_only'): 'dd65ae949a3ebd377f0d9707ba7b7d3cf30d5710d33e7d2b5210d61e6c2801ee',
+            ('CharacterEditorValidator.cs.tmpl', 'standard'): 'b8f66699acfd5b81b068ecb7235ada05cd34d3c0621ff79f06bb934c70f93466',
+            ('CharacterEditorValidator.cs.tmpl', 'hq_only'): '156c167e99421376c0ac13d80da096ff3241fa48ac159882cc41d2b1aa9359c2',
+        }
+        for tmpl in ('CharacterMaterialSlotMap.cs.tmpl', 'CharacterSceneBuilder.cs.tmpl',
+                     'CharacterEditorValidator.cs.tmpl'):
+            raw = (base / tmpl).read_text()
+            for profile, hq in (('standard', False), ('hq_only', True)):
+                text = raw
+                for token, value in self._tokens().items():
+                    text = text.replace(token, value)
+                text = UE.apply_cs_profile_tokens(text, tmpl, cfg, hq_only=hq)
+                self.assertNotIn('__PROFILE_', text, (tmpl, profile))
+                self.assertNotIn('__CS_', text, (tmpl, profile))
+                self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), expected[(tmpl, profile)],
+                                 (tmpl, profile))
+        # Legacy brittle string-patch helper is gone from stage 07.
+        from character_pipeline.stages import unity as unity_stage
+        self.assertFalse(hasattr(unity_stage, '_hq_only_cs_adjust'))
+
+    def test_missing_profile_tokens_fail_clearly_for_hq_only(self):
+        cfg = {'names': {'asset_prefix': 'X', 'builder_class': 'XSceneBuilder'}}
+        with tempfile.TemporaryDirectory(prefix='p27_tok_', dir='/tmp/opencode') as td:
+            p = Path(td) / 'old.cs.tmpl'
+            p.write_text('namespace __NAMESPACE__ {}\n')
+            raw = p.read_text().replace('__NAMESPACE__', 'Ns')
+            self.assertEqual(UE.apply_cs_profile_tokens(raw, 'CharacterSceneBuilder.cs.tmpl', cfg, hq_only=False), raw)
+            with self.assertRaisesRegex(ValueError, 'missing __PROFILE_BASE_SCENE_METHOD__ token'):
+                UE.apply_cs_profile_tokens(raw, 'CharacterSceneBuilder.cs.tmpl', cfg, hq_only=True)
+
+
+class ExceptionExitCodeTests(unittest.TestCase):
+    def test_exception_hierarchy_and_exit_code_mapping(self):
+        self.assertTrue(issubclass(ConfigValidationError, ValueError))
+        self.assertTrue(issubclass(ConfigValidationError, RuntimeError))
+        self.assertTrue(issubclass(CliUsageError, ValueError))
+        self.assertTrue(issubclass(M15Error, PipelineError))
+        self.assertTrue(issubclass(SharedProjectError, PipelineError))
+        self.assertTrue(issubclass(SourceAnalysisError, PipelineError))
+        self.assertTrue(issubclass(ToolExecutionError, PipelineError))
+        self.assertTrue(issubclass(PipelineStageError, PipelineError))
+        self.assertTrue(issubclass(ValidationFailedError, PipelineError))
+        self.assertEqual(cli_exit_code(ConfigValidationError('bad config')), 2)
+        self.assertEqual(cli_exit_code(CliUsageError('bad usage')), 2)
+        self.assertEqual(cli_exit_code(SourceAnalysisError('ambiguous')), 1)
+        self.assertEqual(cli_exit_code(M15Error('blocked')), 1)
+        self.assertEqual(cli_exit_code(SharedProjectError('shared fail')), 1)
+        self.assertEqual(cli_exit_code(PipelineStageError('stage fail')), 1)
+        self.assertEqual(cli_exit_code(ValidationFailedError('validation fail')), 1)
+        self.assertEqual(cli_exit_code(RuntimeError('unexpected')), 1)
+
+    def test_cli_exit_codes_for_config_pipeline_shared_and_add_errors(self):
+        with tempfile.TemporaryDirectory(prefix='p27_cli_', dir='/tmp/opencode') as td:
+            td = Path(td)
+            bad_cfg = td / 'bad.json'
+            bad_cfg.write_text('{')
+            import contextlib, io
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(['plan', '--config', str(bad_cfg)]), 2)
+            # Pipeline stage failure -> 1, while config validation failure -> 2.
+            with mock.patch('character_pipeline.cli.run_pipeline',
+                            side_effect=PipelineStageError('stage exploded')):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(cli.main(['run', '--config', str(bad_cfg)]), 1)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(['run', '--config', str(bad_cfg)]), 2)
+            # SharedProjectError -> 1.
+            empty = td / 'empty_project'
+            empty.mkdir()
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(['shared-validate', '--project', str(empty)]), 1)
+            # M15Error keeps structured blocker JSON but exits 1.
+            out = io.StringIO()
+            with mock.patch('character_pipeline.m15_add.add_costume',
+                            side_effect=M15Error('blocked', blockers=[{'code': 'TEST_BLOCKER'}])):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(cli.main(['add', 'source', '--dry-run']), 1)
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload['status'], 'FAILED')
+            self.assertEqual(payload['blockers'], [{'code': 'TEST_BLOCKER'}])
+            # Invalid library usage raises typed usage error; source analysis failure exits 1.
+            with self.assertRaises(CliUsageError):
+                run_pipeline(FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json',
+                             scheduler='invalid', quiet=True)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(['init-config', '--source', str(td / 'missing_source')]), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

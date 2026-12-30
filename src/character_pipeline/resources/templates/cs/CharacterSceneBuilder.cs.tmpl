@@ -1,0 +1,171 @@
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace __NAMESPACE__.EditorTools
+{
+    /// <summary>
+    /// Optional Unity Editor menu helper to (re)build the character prototype test scene.
+    /// Materials come only from the canonical MaterialSlotMapping.json (same mapping used by
+    /// FBX importer remaps and prefabs). Authored but NOT_TESTED in the container.
+    /// </summary>
+    public static class __BUILDER__
+    {
+        private const string GroundMaterialPath = "__GROUND_ASSET_PATH__";
+        private const string HqScenePath = "__SCENE_PATH__";
+        private const string BaseScenePath = "__BASE_SCENE_PATH__";
+
+        [MenuItem("M8 Pipeline/Build __PREFIX__Prototype Scene")]
+        public static void BuildPrototypeScene()
+        {
+            BuildPrototypeSceneForVariant("HQ", HqScenePath);
+        }
+
+        __PROFILE_BASE_SCENE_METHOD__
+        private static void BuildPrototypeSceneForVariant(string variant, string scenePath)
+        {
+            CharacterMaterialSlotMappingFile mapping = CharacterMaterialMapping.Load();
+            CharacterVariantMapping variantMapping = CharacterMaterialMapping.FindVariant(mapping, variant);
+            if (variantMapping == null)
+            {
+                Debug.LogError("[M8] Cannot build scene: canonical mapping variant not found: " + variant);
+                return;
+            }
+
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            Vector3 defaultCameraPosition = new Vector3(0.0f, 0.95f, -3.35f);
+            Vector3 defaultCameraTarget = new Vector3(0.0f, 0.85f, 0.0f);
+            GameObject cameraGo = new GameObject("Main Camera");
+            cameraGo.tag = "MainCamera";
+            Camera camera = cameraGo.AddComponent<Camera>();
+            cameraGo.AddComponent<AudioListener>();
+            camera.fieldOfView = 32.0f;
+            camera.nearClipPlane = 0.01f;
+            camera.farClipPlane = 100.0f;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.12f, 0.13f, 0.15f, 1.0f);
+            cameraGo.transform.position = defaultCameraPosition;
+            cameraGo.transform.LookAt(defaultCameraTarget, Vector3.up);
+
+            GameObject lightGo = new GameObject("Directional Light");
+            Light light = lightGo.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.intensity = 1.1f;
+            light.shadows = LightShadows.Soft;
+            lightGo.transform.rotation = Quaternion.Euler(45.0f, -30.0f, 0.0f);
+
+            GameObject root = new GameObject("__SCENE_ROOT__");
+            __CONTROLLER__ controller = root.AddComponent<__CONTROLLER__>();
+            controller.ensureEnvironment = true;
+            controller.autoFrameCharacter = true;
+            controller.cameraFrameMargin = 1.12f;
+            controller.cameraHeightOffset = 0.08f;
+            controller.modelResourcePath = variantMapping.modelResourcePath;
+            controller.materialVariantFolder = variantMapping.variant;
+            controller.cameraPosition = defaultCameraPosition;
+            controller.cameraTarget = defaultCameraTarget;
+            controller.cameraFieldOfView = 32.0f;
+            controller.groundResourcePath = "Materials/PrototypeGround";
+            controller.animationResourceFolder = "Animations";
+            controller.facialPoseDataResourcePath = "Animations/facial_pose_data";
+            controller.autoCycleRepresentatives = false;
+            controller.representativeClipNames = new string[]
+            {
+__REPRESENTATIVE_CLIPS_CS__
+            };
+
+            Material groundMaterial = CreateOrLoadGroundMaterial();
+            if (groundMaterial != null)
+            {
+                GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+                ground.name = "PrototypeGround";
+                ground.transform.position = Vector3.zero;
+                ground.transform.localScale = new Vector3(8.0f, 1.0f, 8.0f);
+                Renderer renderer = ground.GetComponent<Renderer>();
+                if (renderer != null)
+                {
+                    renderer.sharedMaterial = groundMaterial;
+                }
+            }
+
+            GameObject modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(variantMapping.fbxAssetPath);
+            if (modelAsset == null)
+            {
+                modelAsset = Resources.Load<GameObject>(variantMapping.modelResourcePath);
+            }
+            if (modelAsset != null)
+            {
+                GameObject instance = Object.Instantiate(modelAsset, root.transform);
+                instance.name = modelAsset.name;
+                instance.transform.localPosition = Vector3.zero;
+                instance.transform.localEulerAngles = Vector3.zero;
+                instance.transform.localScale = Vector3.one;
+                int applied = CharacterMaterialMapping.ApplyToInstance(instance, variantMapping);
+                Debug.Log("[M8] Applied canonical material slot mapping for " + variant + ": " + applied + "/" + variantMapping.slots.Length + " slots.");
+            }
+            else
+            {
+                Debug.LogWarning("[M8] Model not found at " + variantMapping.fbxAssetPath + "; scene will rely on runtime Resources loading.");
+            }
+
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(scenePath));
+            EditorSceneManager.SaveScene(scene, scenePath);
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(scenePath, true) };
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log("[M8] Built scene: " + scenePath);
+        }
+
+        [MenuItem("M8 Pipeline/Validate Loaded Prototype Assets")]
+        public static void ValidateLoadedPrototypeAssets()
+        {
+            CharacterMaterialSlotMappingFile mapping = CharacterMaterialMapping.Load();
+            if (mapping != null && mapping.variants != null)
+            {
+                foreach (CharacterVariantMapping variantMapping in mapping.variants)
+                {
+                    if (variantMapping == null)
+                    {
+                        continue;
+                    }
+                    GameObject modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(variantMapping.fbxAssetPath);
+                    if (modelAsset == null)
+                    {
+                        Debug.LogError("[M8] Model not loaded: " + variantMapping.fbxAssetPath);
+                        continue;
+                    }
+                    int renderers = modelAsset.GetComponentsInChildren<Renderer>(true).Length;
+                    Debug.Log("[M8] Variant=" + variantMapping.variant + " model=" + variantMapping.fbxAssetPath +
+                              " renderers=" + renderers + " mappedSlots=" + variantMapping.slots.Length +
+                              " prefab=" + variantMapping.prefabAssetPath);
+                }
+            }
+            AnimationClip[] clips = Resources.LoadAll<AnimationClip>("Animations");
+            Material[] materials = Resources.LoadAll<Material>("Materials");
+            Shader[] shaders = Resources.LoadAll<Shader>("Shaders");
+            Debug.Log("[M8] clips=" + clips.Length + " materials=" + materials.Length + " shaders=" + shaders.Length);
+        }
+
+        private static Material CreateOrLoadGroundMaterial()
+        {
+            Material existing = AssetDatabase.LoadAssetAtPath<Material>(GroundMaterialPath);
+            if (existing != null)
+            {
+                return existing;
+            }
+            Shader shader = Shader.Find("Standard");
+            if (shader == null)
+            {
+                return null;
+            }
+            System.IO.Directory.CreateDirectory("Assets/__PREFIX__/Resources/Materials");
+            Material material = new Material(shader);
+            material.name = "PrototypeGround";
+            material.color = new Color(0.22f, 0.23f, 0.25f, 1.0f);
+            AssetDatabase.CreateAsset(material, GroundMaterialPath);
+            return material;
+        }
+    }
+}

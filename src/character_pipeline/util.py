@@ -1,0 +1,624 @@
+from __future__ import annotations
+import atexit, functools, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time, uuid
+from importlib import resources as importlib_resources
+from pathlib import Path
+
+def _detect_repo_root() -> Path | None:
+    here = Path(__file__).resolve()
+    # Historical source checkout layout: <repo>/tools/character_pipeline/...
+    for parent in here.parents:
+        marker = parent / 'tools' / 'character_pipeline' / 'pyproject.toml'
+        if marker.is_file() and (parent / 'tools' / 'character_pipeline' / 'src' / 'character_pipeline').is_dir():
+            return parent
+    # Standalone copied/extracted project layout: <root>/pyproject.toml + <root>/src/character_pipeline.
+    for parent in here.parents:
+        marker = parent / 'pyproject.toml'
+        if marker.is_file() and (parent / 'src' / 'character_pipeline').is_dir():
+            return parent
+    return None
+
+REPO_ROOT = _detect_repo_root()
+# Source checkouts keep the historical repository-root base; installed packages
+# fall back to the invocation directory rather than a bogus parents[4] prefix.
+ROOT = REPO_ROOT or Path.cwd().resolve()
+DEFAULT_WORKSPACE_REL = 'workspace'
+WORKSPACE_ENV = 'CHARACTER_PIPELINE_WORKSPACE'
+PACKAGE_NAME = __package__ or 'character_pipeline'
+_RESOURCE_EXTRACT_ROOT: Path | None = None
+
+
+def package_resource(*parts):
+    """Return an importlib.resources Traversable under the package resources dir."""
+    node = importlib_resources.files(PACKAGE_NAME).joinpath('resources')
+    for part in parts:
+        for item in str(part).replace('\\', '/').split('/'):
+            if item:
+                node = node.joinpath(item)
+    return node
+
+
+def resource_text(*parts, encoding: str = 'utf-8') -> str:
+    return package_resource(*parts).read_text(encoding=encoding)
+
+
+def resource_bytes(*parts) -> bytes:
+    return package_resource(*parts).read_bytes()
+
+
+def resource_path(*parts) -> Path:
+    """Return a real filesystem path for packaged resources loaded via importlib.resources."""
+    global _RESOURCE_EXTRACT_ROOT
+    node = package_resource(*parts)
+    if isinstance(node, Path):
+        return Path(node).resolve()
+    # Zip-based importers expose Traversables rather than Paths; materialize once.
+    if _RESOURCE_EXTRACT_ROOT is None:
+        root = Path(tempfile.mkdtemp(prefix='character_pipeline_resources_'))
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+        def _copy_tree(src, dst):
+            if src.is_dir():
+                dst.mkdir(parents=True, exist_ok=True)
+                for child in src.iterdir():
+                    _copy_tree(child, dst / child.name)
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+        _copy_tree(package_resource(), root)
+        _RESOURCE_EXTRACT_ROOT = root
+    return (_RESOURCE_EXTRACT_ROOT / Path(*[part for p in parts for part in str(p).split('/') if part])).resolve()
+
+
+def resources_root() -> Path:
+    return resource_path()
+
+
+def templates_root() -> Path:
+    return resource_path('templates')
+
+
+def pipeline_source_dir() -> Path:
+    if REPO_ROOT is not None:
+        candidate = REPO_ROOT / 'tools' / 'character_pipeline'
+        if (candidate / 'pyproject.toml').is_file() and (candidate / 'src' / 'character_pipeline').is_dir():
+            return candidate
+        if (REPO_ROOT / 'pyproject.toml').is_file() and (REPO_ROOT / 'src' / 'character_pipeline').is_dir():
+            return REPO_ROOT
+    return Path(__file__).resolve().parent
+
+def workspace_root(override=None) -> Path:
+    """Resolve the configurable workspace root.
+
+    Priority: explicit override > CHARACTER_PIPELINE_WORKSPACE env > <repo>/workspace.
+    User-supplied relative paths resolve against the caller's cwd; the built-in
+    default remains repository-root relative.
+    """
+    if override is not None and str(override) != '':
+        return resolve_user_path(override)
+    env = os.environ.get(WORKSPACE_ENV)
+    if env:
+        return resolve_user_path(env)
+    return (ROOT / DEFAULT_WORKSPACE_REL).resolve()
+
+def ensure_workspace(root: Path, *subdirs) -> Path:
+    root = Path(root)
+    for sub in ('configs', 'projects', 'runs', 'cache', 'research', 'history') + tuple(subdirs):
+        if sub:
+            (root / sub).mkdir(parents=True, exist_ok=True)
+    return root
+
+def resolve_user_path(path) -> Path:
+    """Resolve a user-supplied path against the caller's current working directory.
+
+    Built-in defaults and stored config/template paths are resolved by
+    resolve_config_path; CLI/user arguments use this helper.
+    """
+    p = Path(path).expanduser()
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    return p.resolve()
+
+
+def _config_file_path(config_path) -> Path | None:
+    if config_path is None:
+        return None
+    p = Path(config_path).expanduser()
+    if not p.is_absolute():
+        p = ROOT / p
+    return p.resolve()
+
+
+def resolve_config_path(path_value, *, config_path=None, base_dir=None,
+                        legacy_root: Path | None = ROOT) -> Path:
+    """Resolve a tool/template path from a config.
+
+    Absolute paths are returned unchanged. Relative paths are resolved against
+    the config file's directory first (or explicit base_dir), never assuming
+    the repository root. Historical configs that stored repository-root-relative
+    paths still fall back to legacy_root when the config-relative path does not
+    exist; the legacy root AssetStudioModCli symlink path also maps to
+    tools/AssetStudioModCli when present.
+    """
+    raw = str(path_value)
+    p = Path(raw).expanduser()
+    if p.is_absolute():
+        return p.resolve()
+    bases = []
+    if base_dir is not None:
+        bases.append(Path(base_dir).resolve())
+    cfp = _config_file_path(config_path)
+    if cfp is not None:
+        bases.append(cfp.parent)
+    candidates = []
+    for base in bases:
+        cand = (base / p).resolve()
+        candidates.append(cand)
+        if cand.exists():
+            return cand
+    legacy_bases = []
+    if legacy_root is not None:
+        legacy_bases.append(Path(legacy_root).resolve())
+    # Historical repository-root-relative AssetStudio path compatibility.
+    if p.parts and p.parts[0] == 'AssetStudioModCli':
+        for root in legacy_bases:
+            alias = (root / 'tools' / p).resolve()
+            candidates.append(alias)
+            if alias.exists():
+                return alias
+    for root in legacy_bases:
+        cand = (root / p).resolve()
+        candidates.append(cand)
+        if cand.exists():
+            return cand
+    # Packaged templates moved under character_pipeline/resources/templates; keep
+    # historical repo-relative config paths working in installed wheels.
+    packaged_parts = None
+    if len(p.parts) >= 4 and p.parts[:3] == ('tools', 'character_pipeline', 'templates'):
+        packaged_parts = p.parts[3:]
+    elif p.parts and p.parts[0] == 'templates':
+        packaged_parts = p.parts[1:]
+    if packaged_parts:
+        packaged = resource_path('templates', *packaged_parts)
+        candidates.append(packaged)
+        if packaged.exists():
+            return packaged
+    # Bare executable names may be supplied by the user's PATH (for example a
+    # relative/override 'blender' or 'AssetStudioModCLI' config value).
+    if len(p.parts) == 1 and shutil.which(raw):
+        resolved = Path(shutil.which(raw)).resolve()
+        if resolved not in candidates:
+            candidates.append(resolved)
+        return resolved
+    if candidates:
+        return candidates[0]
+    return (Path.cwd() / p).resolve()
+
+
+def resolve_config_source_root(cfg: dict, key: str = 'source_root') -> Path:
+    """Resolve cfg['source'][key] against the config location, then repo/cwd root.
+
+    Source roots may be absolute, config-relative, or legacy repository-root
+    relative. Relative paths never assume a fixed '<repo>/tools/character_pipeline'
+    layout.
+    """
+    value = cfg['source'][key]
+    return resolve_config_path(value, config_path=cfg.get('_path'), legacy_root=ROOT)
+
+
+def resolve_tool_path(cfg: dict, key: str, *, section: str = 'tools') -> Path:
+    """Resolve cfg[section][key] using the config file as the relative base.
+
+    Deprecated compatibility helper; retained for external callers.
+    """
+    value = cfg[section][key]
+    return resolve_config_path(value, config_path=cfg.get('_path'))
+
+def source_bundle_files(source_root: Path) -> list[Path]:
+    """Return only .unity3d source bundles directly under a costume source root.
+
+    Deprecated compatibility helper; retained for external callers.
+    """
+    root = Path(source_root)
+    if root.is_file():
+        return [root] if root.suffix == '.unity3d' else []
+    if not root.is_dir():
+        return []
+    return sorted(root.glob('*.unity3d'), key=lambda p: p.name)
+
+
+def source_ignored_files(source_root: Path) -> list[str]:
+    """List non-.unity3d files that source scanning deliberately ignores."""
+    root = Path(source_root)
+    if not root.is_dir():
+        return []
+    return sorted(
+        p.relative_to(root).as_posix()
+        for p in root.rglob('*')
+        if p.is_file() and p.suffix != '.unity3d'
+    )
+
+
+def source_needs_clean_selection(source_root: Path, bundle_names) -> bool:
+    """True when the source root contains anything besides the selected bundles."""
+    root = Path(source_root)
+    names = sorted(bundle_names)
+    all_bundles = sorted(p.name for p in root.glob('*.unity3d'))
+    all_entries = sorted(p.name for p in root.iterdir())
+    return names != all_bundles or all_entries != all_bundles
+
+
+def prepare_selected_source(source_root: Path, bundle_names, selection_dir: Path) -> Path:
+    """Return a directory containing only the selected .unity3d source bundles.
+
+    If all bundles are selected and the source root contains no other files or
+    directories, the original source root is returned unchanged (read-only).
+    Otherwise hardlinks (or copies as fallback) are placed in the caller-provided
+    selection directory so non-bundle files (for example card.json) and ignored
+    bundles are never passed to AssetStudio/inspector directory extraction.
+    """
+    root = Path(source_root)
+    names = sorted(bundle_names)
+    if not source_needs_clean_selection(root, names):
+        return root
+    selection_dir = Path(selection_dir)
+    if selection_dir.exists():
+        shutil.rmtree(selection_dir)
+    selection_dir.mkdir(parents=True)
+    for name in names:
+        src = root / name
+        dst = selection_dir / name
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+    return selection_dir
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def read_json(path: Path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
+def write_json(path: Path, value, *, sort_keys=True) -> None:
+    text = json.dumps(value, indent=2, sort_keys=sort_keys, ensure_ascii=False) + "\n"
+    write_bytes_atomic(path, text.encode("utf-8"))
+
+def write_text(path: Path, text: str) -> None:
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+def stable_guid(seed: str, name: str) -> str:
+    return hashlib.md5(f"{seed}::{name}".encode("utf-8")).hexdigest()
+
+SUBPROCESS_OUTPUT_TAIL_BYTES = 64 * 1024
+SUBPROCESS_MAX_WARNING_LINES = 1000
+WARNING_LINE_RE = re.compile(r'\[(Warning|Error|Fatal)\]')
+
+
+def extract_warning_lines(result: dict) -> list[str]:
+    """Return warning/error lines from a run_command result (bounded-tail fallback)."""
+    if 'warning_lines' in result:
+        return list(result.get('warning_lines') or [])
+    text = (result.get('stdout') or '') + '\n' + (result.get('stderr') or '')
+    return [ln for ln in text.splitlines() if WARNING_LINE_RE.search(ln)]
+
+
+def _read_spool_summary(spool, *, tail_limit: int = SUBPROCESS_OUTPUT_TAIL_BYTES,
+                        max_warnings: int = SUBPROCESS_MAX_WARNING_LINES) -> tuple[str, list[str]]:
+    """Read a captured output spool once: bounded tail plus full-stream warning matches."""
+    spool.flush()
+    spool.seek(0)
+    tail = bytearray()
+    warnings = []
+    line_buf = b''
+    line_limit = 64 * 1024
+    while True:
+        chunk = spool.read(1 << 16)
+        if not chunk:
+            break
+        tail.extend(chunk)
+        if len(tail) > tail_limit:
+            del tail[:len(tail) - tail_limit]
+        data = line_buf + chunk
+        lines = data.split(b'\n')
+        line_buf = lines.pop()
+        if len(line_buf) > line_limit:
+            line_buf = line_buf[-line_limit:]
+        if len(warnings) < max_warnings:
+            for raw in lines:
+                if len(warnings) >= max_warnings:
+                    break
+                text = raw.decode('utf-8', errors='replace')
+                if WARNING_LINE_RE.search(text):
+                    warnings.append(text)
+    if line_buf and len(warnings) < max_warnings:
+        text = line_buf.decode('utf-8', errors='replace')
+        if WARNING_LINE_RE.search(text):
+            warnings.append(text)
+    return tail.decode('utf-8', errors='replace'), warnings
+
+
+def _kill_process_group(proc) -> None:
+    if os.name == 'posix':
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        pass
+
+
+def _write_command_log(log_path: Path, command: list[str], cwd: Path, *, exit_code,
+                       timed_out: bool, duration: float, stdout_spool, stderr_spool,
+                       spawn_error: Exception | None = None) -> None:
+    log_path = Path(log_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    exit_label = 'TIMEOUT' if timed_out else (str(exit_code) if exit_code is not None else 'ERROR')
+    header = (
+        "COMMAND: " + " ".join(shlex.quote(c) for c in command) + "\n"
+        f"WORKDIR: {cwd}\n"
+        f"EXIT_CODE: {exit_label}\n"
+        f"TIMED_OUT: {'true' if timed_out else 'false'}\n"
+        f"DURATION_SECONDS: {duration:.3f}\n"
+    )
+    if spawn_error is not None:
+        header += f"ERROR: {type(spawn_error).__name__}: {spawn_error}\n"
+    with log_path.open('wb') as dst:
+        dst.write((header + "\n--- STDOUT ---\n").encode('utf-8'))
+        stdout_spool.flush(); stdout_spool.seek(0)
+        while True:
+            chunk = stdout_spool.read(1 << 16)
+            if not chunk:
+                break
+            dst.write(chunk)
+        dst.write(b"\n--- STDERR ---\n")
+        stderr_spool.flush(); stderr_spool.seek(0)
+        while True:
+            chunk = stderr_spool.read(1 << 16)
+            if not chunk:
+                break
+            dst.write(chunk)
+        dst.write(b"\n")
+
+
+def run_command(command, *, cwd: Path = ROOT, env: dict | None = None, log_path: Path | None = None, timeout: int = 1800) -> dict:
+    command = [str(c) for c in command]
+    env_out = os.environ.copy()
+    if env:
+        env_out.update(env)
+    if log_path is not None:
+        log_path = Path(log_path)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        spool_dir = log_path.parent
+    else:
+        spool_dir = None
+    stdout_spool = tempfile.TemporaryFile(mode='w+b', dir=spool_dir)
+    stderr_spool = tempfile.TemporaryFile(mode='w+b', dir=spool_dir)
+    started = time.monotonic()
+    proc = None
+    returncode = None
+    timed_out = False
+    spawn_error = None
+    stdout_tail = ''
+    stderr_tail = ''
+    warning_lines = []
+    try:
+        try:
+            proc = subprocess.Popen(
+                command, cwd=str(cwd), env=env_out, stdout=stdout_spool, stderr=stderr_spool,
+                start_new_session=(os.name == 'posix'),
+            )
+        except Exception as exc:
+            spawn_error = exc
+            raise
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _kill_process_group(proc)
+            returncode = proc.returncode
+            raise
+    finally:
+        duration = time.monotonic() - started
+        try:
+            stdout_tail, stdout_warnings = _read_spool_summary(stdout_spool)
+            stderr_tail, stderr_warnings = _read_spool_summary(stderr_spool)
+            warning_lines = (stdout_warnings + stderr_warnings)[:SUBPROCESS_MAX_WARNING_LINES]
+            if log_path is not None:
+                _write_command_log(log_path, command, cwd, exit_code=returncode, timed_out=timed_out,
+                                   duration=duration, stdout_spool=stdout_spool,
+                                   stderr_spool=stderr_spool, spawn_error=spawn_error)
+        finally:
+            stdout_spool.close()
+            stderr_spool.close()
+    return {"command": command, "exit_code": returncode,
+            "stdout": stdout_tail, "stderr": stderr_tail,
+            "warning_lines": warning_lines, "timed_out": timed_out,
+            "log": (log_path.relative_to(ROOT).as_posix() if log_path.is_relative_to(ROOT) else str(log_path)) if log_path else None}
+
+def tree_manifest(root: Path, *, exclude_suffixes=(), exclude_names=(), exclude_dirs=()) -> dict:
+    root = Path(root); files = {}
+    if not root.exists():
+        return files
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        if any(f"/{d}/" in f"/{rel}" or rel.startswith(d + "/") for d in exclude_dirs):
+            continue
+        if p.name in exclude_names or any(rel.endswith(s) for s in exclude_suffixes):
+            continue
+        files[rel] = {"size": p.stat().st_size, "sha256": sha256_file(p)}
+    return files
+
+def json_hash(value) -> str:
+    return sha256_bytes(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+def tool_versions(cfg) -> dict:
+    """Deprecated compatibility helper; retained for external callers."""
+    return {"python": sys.version.split()[0], "blender_primary": cfg["blender"]["primary_executable"],
+            "blender_secondary": cfg["blender"]["secondary_executable"],
+            "assetstudio": cfg["tools"]["assetstudio_executable"]}
+
+
+_ASCII_FORBIDDEN_BOUNDARY = frozenset(
+    '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_.')
+_TRIE_END = object()
+
+
+def _forbidden_token_matches_at(text: str, start: int, token: str) -> bool:
+    end = start + len(token)
+    if text[start:end] != token:
+        return False
+    before = text[start - 1] if start > 0 else ''
+    after = text[end] if end < len(text) else ''
+    if token.isdigit():
+        return not (before and before in _ASCII_FORBIDDEN_BOUNDARY) and not (
+            after and after in _ASCII_FORBIDDEN_BOUNDARY)
+    if before and before.isalnum():
+        if not (before.islower() and token[0].isupper()):
+            return False
+    if after and after.isalnum():
+        if not (token[-1].islower() and after.isupper()):
+            return False
+    return True
+
+
+class ForbiddenTokenMatcher:
+    """Precompiled boundary-exact matcher for a forbidden-token set.
+
+    Keeps the exact semantics of ``contains_forbidden_token``: numeric tokens use
+    explicit ASCII word/dot boundaries; other tokens use Unicode isalnum/islower/
+    isupper CamelCase boundary rules, with a single combined regex search driving
+    exact boundary verification through a token trie.
+    """
+
+    def __init__(self, tokens):
+        self.tokens = tuple(tokens)
+        self._unique = tuple(dict.fromkeys(t for t in self.tokens if t))
+        self._root = {}
+        for token in self._unique:
+            node = self._root
+            for ch in token:
+                node = node.setdefault(ch, {})
+            node[_TRIE_END] = token
+        if self._unique:
+            pattern = '|'.join(re.escape(t) for t in sorted(self._unique, key=lambda s: (-len(s), s)))
+            self._pattern = re.compile(pattern)
+        else:
+            self._pattern = None
+
+    def _candidates_at(self, text: str, start: int):
+        node = self._root
+        i = start
+        n = len(text)
+        while i < n:
+            node = node.get(text[i])
+            if node is None:
+                return
+            i += 1
+            token = node.get(_TRIE_END)
+            if token is not None:
+                yield token
+
+    def matches_any(self, text: str) -> bool:
+        if self._pattern is None:
+            return False
+        pos = 0
+        while True:
+            match = self._pattern.search(text, pos)
+            if match is None:
+                return False
+            start = match.start()
+            for token in self._candidates_at(text, start):
+                if _forbidden_token_matches_at(text, start, token):
+                    return True
+            pos = start + 1
+
+    def matching_tokens(self, text: str) -> list[str]:
+        if self._pattern is None:
+            return []
+        matched = set()
+        pos = 0
+        while True:
+            match = self._pattern.search(text, pos)
+            if match is None:
+                break
+            start = match.start()
+            for token in self._candidates_at(text, start):
+                if token not in matched and _forbidden_token_matches_at(text, start, token):
+                    matched.add(token)
+                    if len(matched) == len(self._unique):
+                        break
+            if len(matched) == len(self._unique):
+                break
+            pos = start + 1
+        if not matched:
+            return []
+        return [token for token in self.tokens if token in matched]
+
+
+@functools.lru_cache(maxsize=64)
+def _compile_forbidden_tokens_cached(tokens: tuple[str, ...]) -> ForbiddenTokenMatcher:
+    return ForbiddenTokenMatcher(tokens)
+
+
+def compile_forbidden_token_matcher(tokens) -> ForbiddenTokenMatcher:
+    return _compile_forbidden_tokens_cached(tuple(tokens))
+
+
+def contains_forbidden_token(text: str, token: str) -> bool:
+    """Return True if a forbidden token appears as a real token in text.
+
+    Numeric folder-id tokens (e.g. 100485) require numeric boundaries so floats
+    like 0.10048522 do not match. Alphabetic tokens require word/CamelCase
+    boundaries so a token such as "Shin" does not match "Shine", while
+    "Kamiya" still matches CamelCase "KamiyaNao".
+    """
+    if not token:
+        return False
+    if token.isdigit():
+        return re.search(r'(?<![0-9A-Za-z_.])' + re.escape(token) + r'(?![0-9A-Za-z_.])', text) is not None
+    start = 0
+    while True:
+        idx = text.find(token, start)
+        if idx < 0:
+            return False
+        before = text[idx - 1] if idx > 0 else ''
+        after = text[idx + len(token)] if idx + len(token) < len(text) else ''
+        after_ok = True
+        if after and after.isalnum():
+            # Allow CamelCase continuation only when boundary is lower->Upper
+            after_ok = token[-1].islower() and after.isupper()
+        before_ok = True
+        if before and before.isalnum():
+            before_ok = before.islower() and token[0].isupper()
+        if before_ok and after_ok:
+            return True
+        start = idx + 1

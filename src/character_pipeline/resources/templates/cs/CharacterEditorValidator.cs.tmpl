@@ -1,0 +1,313 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Rendering;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace __NAMESPACE__.EditorTools
+{
+    [Serializable]
+    public class M8EditorValidationCheck
+    {
+        public string name;
+        public string status;
+        public string details;
+    }
+
+    [Serializable]
+    public class M8EditorValidationReport
+    {
+        public int schema_version = 1;
+        public string unity_version;
+        public string status;
+        public string visual_quality_review = "REQUIRES_MANUAL_REVIEW";
+        public bool script_compilation_failed;
+        public M8EditorValidationCheck[] checks;
+        public string[] source_unset_texture_slots;
+    }
+
+    public static class CharacterEditorValidator
+    {
+        private const string MappingAssetPath = "__MAPPING_ASSET_PATH__";
+        private const string FacialPoseAssetPath = "__FACIAL_POSE_ASSET_PATH__";
+        private const string HqScenePath = "__SCENE_PATH__";
+        private const string BaseScenePath = "__BASE_SCENE_PATH__";
+
+        [MenuItem("M8 Pipeline/Run Unity Editor Validator")]
+        public static void RunFromMenu()
+        {
+            string reportPath = Path.Combine(Directory.GetCurrentDirectory(), "Reports", "unity_editor_validation.json");
+            RunAndWrite(reportPath);
+        }
+
+        public static void RunBatch()
+        {
+            string reportPath = Environment.GetEnvironmentVariable("M8_VALIDATION_REPORT");
+            if (string.IsNullOrEmpty(reportPath))
+            {
+                reportPath = Path.Combine(Directory.GetCurrentDirectory(), "Reports", "unity_editor_validation.json");
+            }
+            RunAndWrite(reportPath);
+        }
+
+        private static void RunAndWrite(string reportPath)
+        {
+            M8EditorValidationReport report = ValidateProject();
+            string dir = Path.GetDirectoryName(reportPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
+            Debug.Log("[M8] Unity Editor validator report written: " + reportPath + " status=" + report.status);
+            if (report.status != "PASSED") EditorApplication.Exit(1);
+        }
+
+        public static M8EditorValidationReport ValidateProject()
+        {
+            var checks = new List<M8EditorValidationCheck>();
+            bool scriptCompileFailed = EditorUtility.scriptCompilationFailed;
+            checks.Add(new M8EditorValidationCheck
+            {
+                name = "script_compilation",
+                status = scriptCompileFailed ? "FAILED" : "PASSED",
+                details = scriptCompileFailed ? "EditorUtility.scriptCompilationFailed is true" : "No script compilation failure reported after project compile."
+            });
+            // shader compile errors
+            var shaderErrors = new List<string>();
+            Shader[] shaders = Resources.LoadAll<Shader>("Shaders");
+            if (shaders.Length == 0) shaderErrors.Add("no shaders loaded from Resources/Shaders");
+            foreach (Shader shader in shaders)
+            {
+                if (shader == null) continue;
+                if (!shader.isSupported) shaderErrors.Add(shader.name + ": shader not supported");
+                ShaderMessage[] messages = ShaderUtil.GetShaderMessages(shader);
+                if (messages != null)
+                {
+                    foreach (ShaderMessage msg in messages)
+                    {
+                        if (msg.severity == ShaderCompilerMessageSeverity.Error)
+                            shaderErrors.Add(shader.name + ": " + msg.message + " line " + msg.line);
+                    }
+                }
+                if (ShaderUtil.ShaderHasError(shader)) shaderErrors.Add(shader.name + ": ShaderHasError");
+            }
+            checks.Add(new M8EditorValidationCheck
+            {
+                name = "shader_compilation",
+                status = shaderErrors.Count == 0 ? "PASSED" : "FAILED",
+                details = shaderErrors.Count == 0 ? ("Checked " + shaders.Length + " shaders with no compiler errors") : string.Join("; ", shaderErrors)
+            });
+            TextAsset mappingText = AssetDatabase.LoadAssetAtPath<TextAsset>(MappingAssetPath);
+            CharacterMaterialSlotMappingFile mapping = mappingText != null ? JsonUtility.FromJson<CharacterMaterialSlotMappingFile>(mappingText.text) : null;
+            var materialIssues = new List<string>();
+            var textureIssues = new List<string>();
+            var sourceUnsetTextureSlots = new List<string>();
+            var fbxIssues = new List<string>();
+            var prefabIssues = new List<string>();
+            var animationIssues = new List<string>();
+            if (mapping == null || mapping.variants == null || mapping.variants.Length == 0)
+            {
+                materialIssues.Add("canonical mapping unavailable: " + MappingAssetPath);
+                fbxIssues.Add("canonical mapping unavailable");
+                prefabIssues.Add("canonical mapping unavailable");
+                animationIssues.Add("canonical mapping unavailable");
+            }
+            else
+            {
+                var checkedMaterials = new HashSet<string>(StringComparer.Ordinal);
+                foreach (CharacterVariantMapping vm in mapping.variants)
+                {
+                    if (vm == null) continue;
+                    foreach (CharacterSlotMapping slot in vm.slots ?? new CharacterSlotMapping[0])
+                    {
+                        if (slot == null) continue;
+                        Material mat = AssetDatabase.LoadAssetAtPath<Material>(slot.materialAssetPath);
+                        if (mat == null) { materialIssues.Add("missing material asset " + slot.materialAssetPath); continue; }
+                        string mpath = AssetDatabase.GetAssetPath(mat);
+                        if (string.IsNullOrEmpty(mpath) || mpath.Contains(".fbx") || !mpath.EndsWith(".mat"))
+                            materialIssues.Add("fallback or embedded material for " + slot.material + " -> " + mpath);
+                        if (!checkedMaterials.Add(slot.materialAssetPath)) continue;
+                        foreach (CharacterSlotMapping other in vm.slots)
+                        {
+                            if (other == null || other.materialAssetPath != slot.materialAssetPath) continue;
+                        }
+                        Material saved = AssetDatabase.LoadAssetAtPath<Material>(slot.materialAssetPath);
+                        Shader sh = saved.shader;
+                        if (sh == null || sh.name == "Standard" || sh.name == "Hidden/InternalErrorShader")
+                            materialIssues.Add("fallback shader on " + slot.material + ": " + (sh != null ? sh.name : "null"));
+                    }
+                    // required texture checks derived per material from stage-04 source bindings
+                    // (m_TexEnvs m_Texture.m_PathID): SOURCE_SET must be bound; SOURCE_UNSET passes and is listed.
+                    foreach (CharacterSlotMapping slot in (vm.slots ?? new CharacterSlotMapping[0]).Where(s => s != null).GroupBy(s => s.materialAssetPath).Select(g => g.First()))
+                    {
+                        Material mat = AssetDatabase.LoadAssetAtPath<Material>(slot.materialAssetPath);
+                        if (mat == null) continue;
+                        if (slot.textureBindings == null || slot.textureBindings.Length == 0)
+                        {
+                            textureIssues.Add(slot.material + ": no source texture bindings recorded in mapping");
+                            continue;
+                        }
+                        var seenTextureProps = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (CharacterTextureBinding binding in slot.textureBindings)
+                        {
+                            if (binding == null || string.IsNullOrEmpty(binding.property))
+                            {
+                                textureIssues.Add(slot.material + ": malformed source texture binding");
+                                continue;
+                            }
+                            if (!seenTextureProps.Add(binding.property)) continue;
+                            __PROFILE_INFERRED_DECL__
+                            bool sourceSet = binding.sourceBindingState == "SOURCE_SET";
+                            bool sourceUnset = binding.sourceBindingState == "SOURCE_UNSET";
+                            if (!sourceSet && !sourceUnset)
+                            {
+                                textureIssues.Add(slot.material + "." + binding.property + ": invalid sourceBindingState " + binding.sourceBindingState);
+                                continue;
+                            }
+                            __PROFILE_INFERRED_VALIDATION__
+                            if (!mat.HasProperty(binding.property))
+                            {
+                                textureIssues.Add(slot.material + "." + binding.property + " missing material property");
+                                continue;
+                            }
+                            Texture tex = mat.GetTexture(binding.property);
+                            if (__PROFILE_TEXTURE_SOURCE_CONDITION__)
+                            {
+                                if (tex == null)
+                                    textureIssues.Add(slot.material + "." + binding.property + " unbound (SOURCE_SET)");
+                                else if (string.IsNullOrEmpty(AssetDatabase.GetAssetPath(tex)))
+                                    textureIssues.Add(slot.material + "." + binding.property + " texture has no asset path (SOURCE_SET)");
+                            }
+                            else
+                            {
+                                // Source binding was m_PathID 0 (default): intentionally unset, passes and listed.
+                                string marker = slot.material + "." + binding.property;
+                                if (!sourceUnsetTextureSlots.Contains(marker)) sourceUnsetTextureSlots.Add(marker);
+                            }
+                        }
+                    }
+                    // FBX imported model materials
+                    GameObject fbx = AssetDatabase.LoadAssetAtPath<GameObject>(vm.fbxAssetPath);
+                    if (fbx == null) fbxIssues.Add(vm.variant + ": missing FBX " + vm.fbxAssetPath);
+                    else
+                    {
+                        foreach (Renderer r in fbx.GetComponentsInChildren<Renderer>(true))
+                        {
+                            CharacterSlotMapping[] expected = vm.slots.Where(s => s != null && s.renderer == r.name).ToArray();
+                            if (expected.Length == 0) { fbxIssues.Add(vm.variant + ": no mapping for renderer " + r.name); continue; }
+                            Material[] actual = r.sharedMaterials;
+                            for (int i = 0; i < expected.Length; i++)
+                            {
+                                CharacterSlotMapping es = expected.FirstOrDefault(s => s.slotIndex == i);
+                                if (es == null) { fbxIssues.Add(vm.variant + ": no mapping for " + r.name + " slot " + i); continue; }
+                                if (i >= actual.Length || actual[i] == null) { fbxIssues.Add(vm.variant + ": missing material on FBX " + r.name + "[" + i + "]"); continue; }
+                                string path = AssetDatabase.GetAssetPath(actual[i]);
+                                if (actual[i].name != es.material || path != es.materialAssetPath)
+                                    fbxIssues.Add(vm.variant + ": FBX " + r.name + "[" + i + "] has " + actual[i].name + " @ " + path + ", expected " + es.material + " @ " + es.materialAssetPath);
+                            }
+                        }
+                    }
+                    // prefab check
+                    GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(vm.prefabAssetPath);
+                    if (prefab == null) prefabIssues.Add(vm.variant + ": missing prefab " + vm.prefabAssetPath);
+                    else
+                    {
+                        foreach (Renderer r in prefab.GetComponentsInChildren<Renderer>(true))
+                        {
+                            CharacterSlotMapping[] expected = vm.slots.Where(s => s != null && s.renderer == r.name).ToArray();
+                            if (expected.Length == 0) { prefabIssues.Add(vm.variant + ": no mapping for prefab renderer " + r.name); continue; }
+                            Material[] actual = r.sharedMaterials;
+                            for (int i = 0; i < expected.Length; i++)
+                            {
+                                CharacterSlotMapping es = expected.FirstOrDefault(s => s.slotIndex == i);
+                                if (es == null) continue;
+                                if (i >= actual.Length || actual[i] == null) { prefabIssues.Add(vm.variant + ": missing material on prefab " + r.name + "[" + i + "]"); continue; }
+                                if (actual[i].name != es.material || AssetDatabase.GetAssetPath(actual[i]) != es.materialAssetPath)
+                                    prefabIssues.Add(vm.variant + ": prefab " + r.name + "[" + i + "] has wrong material " + actual[i].name + " @ " + AssetDatabase.GetAssetPath(actual[i]));
+                            }
+                        }
+                    }
+                    // animation targets resolved against prefab/instance
+                    TextAsset poseText = AssetDatabase.LoadAssetAtPath<TextAsset>(FacialPoseAssetPath);
+                    if (poseText == null) animationIssues.Add("missing " + FacialPoseAssetPath);
+                    else
+                    {
+                        FacialPoseDatabase db = JsonUtility.FromJson<FacialPoseDatabase>(poseText.text);
+                        if (db == null || db.clips == null || db.clips.Length == 0) animationIssues.Add("no facial pose clips parsed");
+                        else
+                        {
+                            GameObject instance = prefab != null ? (GameObject)PrefabUtility.InstantiatePrefab(prefab) : (fbx != null ? (GameObject)UnityEngine.Object.Instantiate(fbx) : null);
+                            if (instance == null) animationIssues.Add(vm.variant + ": cannot instantiate model for target check");
+                            else
+                            {
+                                Transform position = FindDeepChild(instance.transform, "__ROOT_BONE__");
+                                int missing = 0;
+                                foreach (FacialPoseClip clip in db.clips)
+                                {
+                                    if (clip.targets == null) continue;
+                                    foreach (FacialPoseTarget target in clip.targets)
+                                    {
+                                        if (!ResolvePath(position, target.path)) missing++;
+                                    }
+                                }
+                                foreach (FacialPoseRestTransform rt in db.rest_transforms ?? new FacialPoseRestTransform[0])
+                                    if (!ResolvePath(position, rt.path)) missing++;
+                                if (missing > 0) animationIssues.Add(vm.variant + ": " + missing + " unresolved facial pose target paths");
+                                UnityEngine.Object.DestroyImmediate(instance);
+                            }
+                        }
+                    }
+                }
+            }
+            checks.Add(new M8EditorValidationCheck { name = "fbx_materials", status = fbxIssues.Count == 0 ? "PASSED" : "FAILED", details = fbxIssues.Count == 0 ? "__CS_TEXT_FBX_MATERIALS__" : string.Join("; ", fbxIssues.Take(20)) });
+            checks.Add(new M8EditorValidationCheck { name = "prefab_materials", status = prefabIssues.Count == 0 ? "PASSED" : "FAILED", details = prefabIssues.Count == 0 ? "__CS_TEXT_PREFABS__" : string.Join("; ", prefabIssues.Take(20)) });
+            checks.Add(new M8EditorValidationCheck { name = "materials_no_fallback", status = materialIssues.Count == 0 ? "PASSED" : "FAILED", details = materialIssues.Count == 0 ? "No missing/fallback/embedded materials." : string.Join("; ", materialIssues.Take(20)) });
+            sourceUnsetTextureSlots.Sort(StringComparer.Ordinal);
+            string sourceUnsetDetails = sourceUnsetTextureSlots.Count == 0 ? "SOURCE_UNSET: none" : "SOURCE_UNSET: " + string.Join(", ", sourceUnsetTextureSlots);
+            string requiredTextureDetails = textureIssues.Count == 0
+                ? "Required SOURCE_SET texture slots are bound. " + sourceUnsetDetails
+                : string.Join("; ", textureIssues.Take(20)) + ". " + sourceUnsetDetails;
+            checks.Add(new M8EditorValidationCheck { name = "required_textures_bound", status = textureIssues.Count == 0 ? "PASSED" : "FAILED", details = requiredTextureDetails });
+            checks.Add(new M8EditorValidationCheck { name = "animation_targets_resolved", status = animationIssues.Count == 0 ? "PASSED" : "FAILED", details = animationIssues.Count == 0 ? "__CS_TEXT_FACIAL_POSE__" : string.Join("; ", animationIssues.Take(20)) });
+            // scene builder both variants
+            var sceneIssues = new List<string>();
+            try { __BUILDER__.BuildPrototypeScene(); if (!File.Exists(HqScenePath)) sceneIssues.Add("HQ scene not created: " + HqScenePath); }
+            catch (Exception ex) { sceneIssues.Add("HQ scene builder exception: " + ex.Message); }
+            __PROFILE_SCENE_BUILDER_CHECKS__
+            M8EditorValidationReport report = new M8EditorValidationReport();
+            report.unity_version = Application.unityVersion;
+            report.script_compilation_failed = scriptCompileFailed;
+            report.checks = checks.ToArray();
+            report.source_unset_texture_slots = sourceUnsetTextureSlots.ToArray();
+            report.status = checks.All(c => __PROFILE_PASS_STATUS__) ? "PASSED" : "FAILED";
+            return report;
+        }
+
+        private static Transform FindDeepChild(Transform parent, string name)
+        {
+            foreach (Transform child in parent)
+            {
+                if (child.name == name) return child;
+                Transform found = FindDeepChild(child, name);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static bool ResolvePath(Transform rootBone, string path)
+        {
+            if (rootBone == null || string.IsNullOrEmpty(path)) return false;
+            string[] parts = path.Split('/');
+            Transform cur = rootBone;
+            if (parts[0] != rootBone.name) return false;
+            for (int i = 1; i < parts.Length; i++)
+            {
+                if (cur == null) return false;
+                cur = cur.Find(parts[i]);
+            }
+            return cur != null;
+        }
+    }
+}

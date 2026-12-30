@@ -1,0 +1,190 @@
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+
+from character_pipeline import cli
+from character_pipeline.m15_add import M15Error
+
+
+class AddBatchCliTests(unittest.TestCase):
+    def _run_cli(self, argv):
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_add_batch_continues_after_m15_and_unexpected_failures_and_writes_summary(self):
+        with tempfile.TemporaryDirectory(prefix='add_batch_fail_', dir='/tmp/opencode') as td:
+            td = Path(td)
+            ws = td / 'workspace'
+            target = td / 'shared_project'
+            sources = [td / f'source_{i}' for i in range(4)]
+            for src in sources:
+                src.mkdir()
+            calls = []
+
+            def fake_add(source, **kwargs):
+                calls.append((source, kwargs))
+                index = len(calls)
+                if index == 2:
+                    raise M15Error('blocked by collision',
+                                   blockers=[{'code': 'OVERWRITE_REQUIRED', 'path': 'Assets/X'}],
+                                   details={'detail': 'collision'})
+                if index == 3:
+                    raise RuntimeError('unexpected boom')
+                cid = f'costume_{index}'
+                return {
+                    'status': 'PASSED', 'operation': 'add', 'mode': 'shared', 'dry_run': False,
+                    'source': f'fixtures/source_{index}', 'costume_id': cid, 'profile': 'standard',
+                    'approved_config_path': f'workspace/configs/{cid}/approved.json',
+                    'reused_approved_config': False,
+                    'report_path': f'workspace/runs/{cid}/r1/report.json',
+                    'warnings': [], 'blockers': [],
+                }
+
+            with mock.patch('character_pipeline.m15_add.add_costume', side_effect=fake_add):
+                rc, out, err = self._run_cli([
+                    'add-batch', str(sources[0]), str(sources[1]), str(sources[2]), str(sources[3]),
+                    '--project', str(target), '--workspace', str(ws),
+                    '--enable-base', '--overwrite', '--yes',
+                    '--approve-inferred-binding', 'mat.prop=tex',
+                    '--allow-urp-hdrp', '--approve-shared-shader-upgrade', '--run-id', 'r1',
+                ])
+            self.assertEqual(rc, 1, err)
+            self.assertEqual([c[0] for c in calls], [s.resolve() for s in sources])
+            for _source, kwargs in calls:
+                self.assertEqual(kwargs['project'], target.resolve())
+                self.assertIsNone(kwargs['export_to'])
+                self.assertTrue(kwargs['enable_base'])
+                self.assertFalse(kwargs['dry_run'])
+                self.assertTrue(kwargs['overwrite'])
+                self.assertTrue(kwargs['yes'])
+                self.assertEqual(kwargs['approve_inferred_bindings'], ['mat.prop=tex'])
+                self.assertTrue(kwargs['allow_urp_hdrp'])
+                self.assertTrue(kwargs['approve_shader_upgrade'])
+                self.assertEqual(kwargs['workspace'], str(ws))
+                self.assertEqual(kwargs['run_id'], 'r1')
+                self.assertNotIn('config_out', kwargs)
+                self.assertNotIn('report_out', kwargs)
+                self.assertNotIn('work_dir', kwargs)
+
+            summary = json.loads(out)
+            summary_path = ws / 'runs' / 'add_batch_summary.json'
+            self.assertTrue(summary_path.is_file())
+            self.assertEqual(json.loads(summary_path.read_text()), summary)
+            self.assertEqual(summary['schema_version'], 1)
+            self.assertEqual(summary['operation'], 'add-batch')
+            self.assertEqual(summary['batch_status'], 'FAILED')
+            self.assertFalse(summary['dry_run'])
+            self.assertFalse(summary['no_writes_performed'])
+            self.assertEqual(summary['mode'], 'shared')
+            self.assertEqual(Path(summary['target']), target.resolve())
+            self.assertEqual(Path(summary['summary_path']), summary_path.resolve())
+            self.assertEqual([r['status'] for r in summary['runs']],
+                             ['PASSED', 'FAILED', 'FAILED', 'PASSED'])
+            failed_m15 = summary['runs'][1]
+            self.assertEqual(failed_m15['source'], str(sources[1].resolve()))
+            self.assertIn('blocked by collision', failed_m15['error'])
+            self.assertEqual(failed_m15['blockers'], [{'code': 'OVERWRITE_REQUIRED', 'path': 'Assets/X'}])
+            self.assertEqual(failed_m15['details'], {'detail': 'collision'})
+            failed_other = summary['runs'][2]
+            self.assertIn('unexpected boom', failed_other['error'])
+            self.assertEqual(summary['runs'][0]['costume_id'], 'costume_1')
+            self.assertEqual(summary['runs'][0]['source'], 'fixtures/source_1')
+            self.assertEqual(summary['runs'][3]['costume_id'], 'costume_4')
+
+    def test_add_batch_dry_run_plans_all_sources_without_writing_summary_or_workspace(self):
+        with tempfile.TemporaryDirectory(prefix='add_batch_dry_', dir='/tmp/opencode') as td:
+            td = Path(td)
+            ws = td / 'workspace'
+            target = td / 'export_project'
+            sources = [td / 'a', td / 'b']
+            calls = []
+
+            def fake_add(source, **kwargs):
+                calls.append((source, kwargs))
+                return {
+                    'status': 'PLAN', 'operation': 'add', 'mode': 'export', 'dry_run': True,
+                    'source': source.name, 'costume_id': source.name, 'profile': 'standard',
+                    'approved_config_path': None,
+                    'config_out_path': f'workspace/configs/{source.name}/approved.json',
+                    'blockers': [], 'warnings': [], 'no_writes_performed': True,
+                }
+
+            with mock.patch('character_pipeline.m15_add.add_costume', side_effect=fake_add):
+                rc, out, err = self._run_cli([
+                    'add-batch', '--sources', str(sources[0]), str(sources[1]),
+                    '--export-to', str(target), '--workspace', str(ws), '--dry-run', '--yes',
+                ])
+            self.assertEqual(rc, 0, err)
+            self.assertEqual([c[0] for c in calls], [s.resolve() for s in sources])
+            for _source, kwargs in calls:
+                self.assertIsNone(kwargs['project'])
+                self.assertEqual(kwargs['export_to'], target.resolve())
+                self.assertTrue(kwargs['dry_run'])
+                self.assertTrue(kwargs['yes'])
+                self.assertEqual(kwargs['workspace'], str(ws))
+            summary = json.loads(out)
+            self.assertEqual(summary['operation'], 'add-batch')
+            self.assertEqual(summary['batch_status'], 'PASSED')
+            self.assertTrue(summary['dry_run'])
+            self.assertTrue(summary['no_writes_performed'])
+            self.assertEqual(summary['mode'], 'export')
+            self.assertIsNone(summary['summary_path'])
+            self.assertEqual(Path(summary['target']), target.resolve())
+            self.assertEqual([r['status'] for r in summary['runs']], ['PLAN', 'PLAN'])
+            self.assertEqual([r['config_out_path'] for r in summary['runs']],
+                             ['workspace/configs/a/approved.json',
+                              'workspace/configs/b/approved.json'])
+            self.assertFalse(ws.exists())
+            self.assertFalse((ws / 'runs' / 'add_batch_summary.json').exists())
+
+    def test_add_batch_blocked_dry_run_returns_nonzero_with_blockers_and_no_writes(self):
+        with tempfile.TemporaryDirectory(prefix='add_batch_block_', dir='/tmp/opencode') as td:
+            td = Path(td)
+            ws = td / 'workspace'
+            target = td / 'export_project'
+            source = td / 'source'
+            with mock.patch('character_pipeline.m15_add.add_costume', return_value={
+                    'status': 'BLOCKED', 'operation': 'add', 'mode': 'export', 'dry_run': True,
+                    'source': 'source', 'blockers': [{'code': 'INFERRED_TEXTURE_BINDING_APPROVAL_REQUIRED',
+                                                       'bindings': [{'binding': 'm.p', 'texture': 't'}]}],
+                    'warnings': [{'code': 'SOME_WARNING'}], 'no_writes_performed': True}):
+                rc, out, err = self._run_cli([
+                    'add-batch', str(source), '--export-to', str(target),
+                    '--workspace', str(ws), '--dry-run', '--yes',
+                ])
+            self.assertEqual(rc, 1, err)
+            summary = json.loads(out)
+            self.assertEqual(summary['batch_status'], 'FAILED')
+            self.assertEqual(summary['runs'][0]['status'], 'BLOCKED')
+            self.assertEqual(summary['runs'][0]['blockers'][0]['code'],
+                             'INFERRED_TEXTURE_BINDING_APPROVAL_REQUIRED')
+            self.assertEqual(summary['runs'][0]['warnings'], [{'code': 'SOME_WARNING'}])
+            self.assertIsNone(summary['summary_path'])
+            self.assertFalse(ws.exists())
+
+    def test_add_batch_validates_sources_and_target_flags(self):
+        with tempfile.TemporaryDirectory(prefix='add_batch_args_', dir='/tmp/opencode') as td:
+            td = Path(td)
+            ws = td / 'workspace'
+            rc, out, err = self._run_cli(['add-batch', '--workspace', str(ws)])
+            self.assertEqual(rc, 2)
+            self.assertIn('at least one source is required', err)
+            self.assertFalse(ws.exists())
+            with self.assertRaises(SystemExit) as ctx:
+                self._run_cli(['add-batch', 'src', '--project', str(td / 'p'), '--export-to', str(td / 'e')])
+            self.assertEqual(ctx.exception.code, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

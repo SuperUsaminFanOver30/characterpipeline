@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "character-pipeline"
+version = "1.0.0"
+description = "M8 Character Integration Automation CLI"
+requires-python = ">=3.11"
+
+[project.scripts]
+character_pipeline = "character_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+character_pipeline = [
+    "resources/defaults.json",
+    "resources/templates/blender/*.py",
+    "resources/templates/blender/integration/*.py",
+    "resources/templates/cs/*.tmpl",
+    "resources/templates/shaders/*",
+    "resources/templates/shared/editor/*",
+    "resources/templates/shared/runtime/*",
+    "resources/templates/unity/*",
+    "resources/templates/unity_project/.gitignore",
+    "resources/templates/unity_project/Packages/*",
+    "resources/templates/unity_project/ProjectSettings/*",
+]
