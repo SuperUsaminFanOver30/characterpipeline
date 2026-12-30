@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT,
                            PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 
-from character_pipeline import shared_project as SP
-from character_pipeline.util import resource_path, templates_root
+from character_pipeline.shared import shared_project as SP
+from character_pipeline.core.util import resource_path, templates_root
 
 
 class ValidateWorkspaceScriptSmokeTests(unittest.TestCase):

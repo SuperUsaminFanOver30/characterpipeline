@@ -11,8 +11,8 @@ FIXTURES = FIXTURES_DIR
 ABE_CFG = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline.config import load_config, validate_config
-from character_pipeline.config_generator import derive_draft_from_dumps, verify_draft_independent
+from character_pipeline.configuration.config import load_config, validate_config
+from character_pipeline.configuration.config_generator import derive_draft_from_dumps, verify_draft_independent
 
 
 @requires_fixtures

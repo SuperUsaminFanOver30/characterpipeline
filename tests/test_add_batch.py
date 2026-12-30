@@ -12,7 +12,7 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
-from character_pipeline.m15_add import M15Error
+from character_pipeline.add.costume import M15Error
 
 
 class AddBatchCliTests(unittest.TestCase):
@@ -52,7 +52,7 @@ class AddBatchCliTests(unittest.TestCase):
                     'warnings': [], 'blockers': [],
                 }
 
-            with mock.patch('character_pipeline.m15_add.add_costume', side_effect=fake_add):
+            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add):
                 rc, out, err = self._run_cli([
                     'add', str(sources[0]), str(sources[1]), str(sources[2]), str(sources[3]),
                     '--project', str(target), '--workspace', str(ws),
@@ -121,7 +121,7 @@ class AddBatchCliTests(unittest.TestCase):
                     'blockers': [], 'warnings': [], 'no_writes_performed': True,
                 }
 
-            with mock.patch('character_pipeline.m15_add.add_costume', side_effect=fake_add):
+            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add):
                 rc, out, err = self._run_cli([
                     'add', '--sources', str(sources[0]), str(sources[1]),
                     '--export-to', str(target), '--workspace', str(ws), '--dry-run', '--yes',
@@ -157,7 +157,7 @@ class AddBatchCliTests(unittest.TestCase):
             source = td / 'source'
             source.mkdir()
             (source / 'bundle.unity3d').write_bytes(b'x')
-            with mock.patch('character_pipeline.m15_add.add_costume', return_value={
+            with mock.patch('character_pipeline.add.costume.add_costume', return_value={
                     'status': 'BLOCKED', 'operation': 'add', 'mode': 'export', 'dry_run': True,
                     'source': 'source', 'blockers': [{'code': 'INFERRED_TEXTURE_BINDING_APPROVAL_REQUIRED',
                                                        'bindings': [{'binding': 'm.p', 'texture': 't'}]}],
@@ -207,7 +207,7 @@ class AddBatchCliTests(unittest.TestCase):
                     'blockers': [], 'warnings': [], 'no_writes_performed': False,
                 }
 
-            with mock.patch('character_pipeline.m15_add.add_costume', side_effect=fake_add):
+            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add):
                 rc, out, err = self._run_cli([
                     'add', str(sources[0]), str(sources[1]),
                     '--project', str(target), '--workspace', str(ws), '--yes',
@@ -260,7 +260,7 @@ class AddBatchCliTests(unittest.TestCase):
                     'blockers': [], 'warnings': [], 'no_writes_performed': False,
                 }
 
-            with mock.patch('character_pipeline.m15_add.add_costume', side_effect=fake_add):
+            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add):
                 rc, out, err = self._run_cli([
                     'add', '--recursive', str(root), str(root),
                     '--project', str(target), '--workspace', str(ws), '--yes',
@@ -283,7 +283,7 @@ class AddBatchCliTests(unittest.TestCase):
             empty = td / 'empty'
             empty.mkdir()
             missing = td / 'missing'
-            with mock.patch('character_pipeline.m15_add.add_costume') as add_mock:
+            with mock.patch('character_pipeline.add.costume.add_costume') as add_mock:
                 rc, out, err = self._run_cli([
                     'add', '--recursive', str(empty), str(missing),
                     '--workspace', str(ws), '--dry-run', '--yes',
@@ -320,7 +320,7 @@ class AddBatchCliTests(unittest.TestCase):
                     'blockers': [], 'warnings': [], 'no_writes_performed': False,
                 }
 
-            with mock.patch('character_pipeline.m15_add.add_costume', side_effect=fake_add):
+            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add):
                 rc, out, err = self._run_cli([
                     'add', str(source), '--project', str(target), '--workspace', str(ws),
                     '--work-dir', str(work_dir), '--config-out', str(config_out),
@@ -341,7 +341,7 @@ class AddBatchCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='add_batch_opts_') as td:
             td = Path(td)
             ws = td / 'workspace'
-            with mock.patch('character_pipeline.m15_add.add_costume') as add_mock:
+            with mock.patch('character_pipeline.add.costume.add_costume') as add_mock:
                 rc, out, err = self._run_cli([
                     'add', str(td / 'a'), str(td / 'b'),
                     '--workspace', str(ws), '--work-dir', str(td / 'work'), '--yes',

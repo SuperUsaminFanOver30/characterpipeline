@@ -7,10 +7,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import shared_candidate, shared_common, shared_manifests
-from character_pipeline import shared_snapshot, shared_transactions, shared_validation
-from character_pipeline import shared_work_cache
-from character_pipeline import shared_project as SP
+from character_pipeline.shared import shared_candidate, shared_common, shared_manifests
+from character_pipeline.shared import shared_snapshot, shared_transactions, shared_validation
+from character_pipeline.shared import shared_work_cache
+from character_pipeline.shared import shared_project as SP
 
 
 class SharedProjectFacadeTests(unittest.TestCase):
@@ -84,7 +84,7 @@ class SharedProjectFacadeTests(unittest.TestCase):
 
             payload = td / 'payload.txt'
             payload.write_text('payload')
-            from character_pipeline.util import sha256_file, write_json
+            from character_pipeline.core.util import sha256_file, write_json
             self.assertIs(SP.write_json, write_json)
             self.assertIs(SP.sha256_file, sha256_file)
             with mock.patch.object(SP, 'sha256_file', return_value='patched-hash'):

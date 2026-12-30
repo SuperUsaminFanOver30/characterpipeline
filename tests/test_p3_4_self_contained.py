@@ -18,10 +18,10 @@ PIPELINE = PIPELINE_DIR
 FIXTURES = PIPELINE / 'tests/fixtures'
 sys.path.insert(0, str(PIPELINE / 'src'))
 
-from character_pipeline import config
-from character_pipeline import config_generator as CG
-from character_pipeline import prepare_source as PS
-from character_pipeline import util
+from character_pipeline.configuration import config
+from character_pipeline.configuration import config_generator as CG
+from character_pipeline.source import prepare_source as PS
+from character_pipeline.core import util
 from character_pipeline.stages import discovery as discovery_stage
 
 
@@ -140,8 +140,8 @@ class DetachedCopyTests(unittest.TestCase):
 
                     probe_code = (
                         'import json; '
-                        'from character_pipeline import util, fingerprint as FP; '
-                        'from character_pipeline.inspector_runtime import inspector_package_dir, inspector_source_files; '
+                        'from character_pipeline.core import util, fingerprint as FP; '
+                        'from character_pipeline.core.inspector_runtime import inspector_package_dir, inspector_source_files; '
                         'print(json.dumps({"root": str(util.ROOT), "repo_root": str(util.REPO_ROOT), '
                         '"inspector_dir": str(inspector_package_dir()), '
                         '"inspector_files": [p.name for p in inspector_source_files()], '
@@ -290,7 +290,7 @@ class DetachedCopyTests(unittest.TestCase):
 
             probe_code = (
                 'import json; from pathlib import Path; '
-                'from character_pipeline import config, util; '
+                'from character_pipeline.configuration import config; from character_pipeline.core import util; '
                 'd=config.load_defaults(); '
                 'print(json.dumps({"root": str(util.ROOT), '
                 '"assetstudio": d["tools"]["assetstudio_executable"], '

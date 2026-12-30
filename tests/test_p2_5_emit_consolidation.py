@@ -11,14 +11,14 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import asset_classifier as AC
-from character_pipeline import source_anim as A
-from character_pipeline import source_geom as G
-from character_pipeline import unity_emit as UE
-from character_pipeline.anim_writer import make_anim_yaml, make_editor_anim_yaml, make_runtime_anim_yaml
-from character_pipeline.shared_project import _shared_payload_digest, build_shared_payload
+from character_pipeline.source import asset_classifier as AC
+from character_pipeline.source import source_anim as A
+from character_pipeline.source import source_geom as G
+from character_pipeline.add import unity_emit as UE
+from character_pipeline.add.anim_writer import make_anim_yaml, make_editor_anim_yaml, make_runtime_anim_yaml
+from character_pipeline.shared.shared_project import _shared_payload_digest, build_shared_payload
 from character_pipeline.stages import analysis as analysis_stage
-from character_pipeline.util import templates_root
+from character_pipeline.core.util import templates_root
 
 
 @requires_fixtures

@@ -12,15 +12,12 @@ FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
-from character_pipeline import unity_emit as UE
-from character_pipeline.config import load_config
-from character_pipeline.errors import (
-    CliUsageError, ConfigValidationError, PipelineError, PipelineStageError,
-    SourceAnalysisError, ToolExecutionError, ValidationFailedError, cli_exit_code,
-)
-from character_pipeline.m15_add import M15Error
+from character_pipeline.add import unity_emit as UE
+from character_pipeline.configuration.config import load_config
+from character_pipeline.core.errors import CliUsageError, ConfigValidationError, PipelineError, PipelineStageError, SourceAnalysisError, ToolExecutionError, ValidationFailedError, cli_exit_code
+from character_pipeline.add.costume import M15Error
 from character_pipeline.runner import run_pipeline
-from character_pipeline.shared_project import SharedProjectError
+from character_pipeline.shared.shared_project import SharedProjectError
 
 
 class CSharpTemplateTokenTests(unittest.TestCase):
@@ -195,7 +192,7 @@ class ExceptionExitCodeTests(unittest.TestCase):
             # M15Error keeps structured blocker JSON with --json-errors and exits 1.
             out = io.StringIO()
             err = io.StringIO()
-            with mock.patch('character_pipeline.m15_add.add_costume',
+            with mock.patch('character_pipeline.add.costume.add_costume',
                             side_effect=M15Error('blocked', blockers=[{'code': 'TEST_BLOCKER'}])):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     self.assertEqual(cli.main(['--json-errors', 'add', 'source', '--dry-run']), 1)
@@ -208,7 +205,7 @@ class ExceptionExitCodeTests(unittest.TestCase):
             self.assertEqual(err.getvalue(), '')
             # Default error output is plain stderr only (no duplicate JSON on stdout).
             out = io.StringIO(); err = io.StringIO()
-            with mock.patch('character_pipeline.m15_add.add_costume',
+            with mock.patch('character_pipeline.add.costume.add_costume',
                             side_effect=M15Error('blocked', blockers=[{'code': 'TEST_BLOCKER'}])):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     self.assertEqual(cli.main(['add', 'source', '--dry-run']), 1)

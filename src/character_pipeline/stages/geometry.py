@@ -1,8 +1,8 @@
 from __future__ import annotations
 import json, os, shutil
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, sha256_file, run_command, resource_path, assetstudio_env, path_for_io, remove_tree
-from ..config import configured_variants, is_hq_only
+from character_pipeline.core.util import resolve_config_path, ROOT, read_json, write_json, sha256_file, run_command, resource_path, assetstudio_env, path_for_io, remove_tree
+from character_pipeline.configuration.config import configured_variants, is_hq_only
 
 STAGE_ID = "03_geometry"
 

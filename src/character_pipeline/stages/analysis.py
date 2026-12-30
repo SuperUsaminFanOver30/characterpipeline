@@ -1,9 +1,9 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, run_command, sha256_file, extract_warning_lines, assetstudio_env, path_for_io
-from ..asset_classifier import classify_dump
-from ..config import is_hq_only
+from character_pipeline.core.util import resolve_config_path, ROOT, read_json, write_json, run_command, sha256_file, extract_warning_lines, assetstudio_env, path_for_io
+from character_pipeline.source.asset_classifier import classify_dump
+from character_pipeline.configuration.config import is_hq_only
 from ..runner import WORK_PROFILE_CANDIDATE_ASSETS
 
 STAGE_ID = "02_analysis"
@@ -30,7 +30,7 @@ def run(ctx) -> dict:
                 r = {'exit_code': 0, 'stdout': '', 'stderr': ''}
             else:
                 if outdir.exists():
-                    from ..util import remove_tree; remove_tree(outdir)
+                    from character_pipeline.core.util import remove_tree; remove_tree(outdir)
                 outdir.mkdir(parents=True)
                 cmd = [asset, bundle, '-m', 'jsonDump', '--load-all', '-g', 'container', '-f', 'assetName_pathID', '-o', outdir]
                 r = run_command(cmd, env=env, log_path=logs / f"dump_{group}_{stem}.log")

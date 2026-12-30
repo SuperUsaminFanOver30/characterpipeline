@@ -14,10 +14,10 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import fingerprint as FP
-from character_pipeline import shared_project as SP
+from character_pipeline.core import fingerprint as FP
+from character_pipeline.shared import shared_project as SP
 from character_pipeline import runner as runner_mod
-from character_pipeline.config import load_config
+from character_pipeline.configuration.config import load_config
 
 
 class ToolHashCacheTests(unittest.TestCase):

@@ -16,9 +16,12 @@ PIPELINE = PIPELINE_DIR
 FIXTURES = PIPELINE / 'tests/fixtures'
 sys.path.insert(0, str(PIPELINE / 'src'))
 
-from character_pipeline import cli, config, doctor, util
-from character_pipeline.errors import ConfigValidationError
-from character_pipeline.util import resource_text, templates_root
+from character_pipeline import cli
+from character_pipeline.configuration import config
+from character_pipeline.ops import doctor
+from character_pipeline.core import util
+from character_pipeline.core.errors import ConfigValidationError
+from character_pipeline.core.util import resource_text, templates_root
 
 
 class WindowsDefaultsTests(unittest.TestCase):
@@ -288,7 +291,7 @@ class DoctorTests(unittest.TestCase):
         report = {'schema_version': 1, 'ok': True, 'status': 'PASSED',
                   'checks': [{'name': 'python', 'ok': True, 'detail': 'ok'}]}
         out = io.StringIO()
-        with mock.patch('character_pipeline.doctor.run_doctor', return_value=report):
+        with mock.patch('character_pipeline.ops.doctor.run_doctor', return_value=report):
             with contextlib.redirect_stdout(out):
                 rc = cli.main(['doctor', '--json'])
         self.assertEqual(rc, 0)
@@ -296,7 +299,7 @@ class DoctorTests(unittest.TestCase):
         report['ok'] = False
         report['status'] = 'FAILED'
         out = io.StringIO()
-        with mock.patch('character_pipeline.doctor.run_doctor', return_value=report):
+        with mock.patch('character_pipeline.ops.doctor.run_doctor', return_value=report):
             with contextlib.redirect_stdout(out):
                 rc = cli.main(['doctor'])
         self.assertEqual(rc, 1)

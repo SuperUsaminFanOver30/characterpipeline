@@ -15,8 +15,8 @@ SHARED_FIXTURE = FIXTURES / 'shared_project'
 WORK = FIXTURES / 'work'
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import shared_project as SP
-from character_pipeline.config import load_config
+from character_pipeline.shared import shared_project as SP
+from character_pipeline.configuration.config import load_config
 
 
 class ProjectSnapshotTests(unittest.TestCase):

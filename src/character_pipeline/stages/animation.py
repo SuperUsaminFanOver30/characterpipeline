@@ -2,11 +2,11 @@ from __future__ import annotations
 import hashlib, json, math, re, zlib
 from collections import Counter, defaultdict
 from pathlib import Path
-from ..util import path_for_io, ROOT, read_json, write_json, write_text, sha256_file
-from ..anim_writer import make_editor_anim_yaml
-from ..unity_emit import render_meta
-from .. import source_geom as G, source_anim as A
-from ..config import configured_variants, is_hq_only
+from character_pipeline.core.util import path_for_io, ROOT, read_json, write_json, write_text, sha256_file
+from character_pipeline.add.anim_writer import make_editor_anim_yaml
+from character_pipeline.add.unity_emit import render_meta
+from character_pipeline.source import source_geom as G, source_anim as A
+from character_pipeline.configuration.config import configured_variants, is_hq_only
 
 STAGE_ID = "05_animation"
 

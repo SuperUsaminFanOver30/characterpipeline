@@ -1,4 +1,4 @@
-"""Deterministic report serialization helpers shared by M8.1 Blender templates."""
+"""Deterministic report serialization helpers shared by Blender templates."""
 from __future__ import annotations
 
 

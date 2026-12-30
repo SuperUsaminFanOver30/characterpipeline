@@ -1,10 +1,10 @@
 from __future__ import annotations
 import json, math, re, shutil, struct
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, run_command, stable_guid, assetstudio_env, path_for_io, remove_tree
-from ..config import configured_variants, is_hq_only
-from .. import shader_registry
-from .. import texture_binding_policy as TBP
+from character_pipeline.core.util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, run_command, stable_guid, assetstudio_env, path_for_io, remove_tree
+from character_pipeline.configuration.config import configured_variants, is_hq_only
+from character_pipeline.source import shader_registry
+from character_pipeline.source import texture_binding_policy as TBP
 
 STAGE_ID = "04_materials"
 TEX_META_TEMPLATE = """fileFormatVersion: 2

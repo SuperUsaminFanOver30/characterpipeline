@@ -12,9 +12,9 @@ FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline.runner import StageContext
-from character_pipeline import config_generator as CG
-from character_pipeline.m15_add import M15Error, add_costume, _execute_export
-from character_pipeline import m15_assets as E
+from character_pipeline.configuration import config_generator as CG
+from character_pipeline.add.costume import M15Error, add_costume, _execute_export
+from character_pipeline.add import assets as E
 from character_pipeline.stages import discovery
 
 
@@ -153,8 +153,8 @@ class TempPlacementTests(unittest.TestCase):
                     self.assertEqual(tdir.parent, expected_parent)
                     raise RuntimeError('stop_add_init')
 
-                with mock.patch('character_pipeline.m15_add.detect_profile', return_value=profile_info), \
-                     mock.patch('character_pipeline.m15_add.init_config', side_effect=fake_init):
+                with mock.patch('character_pipeline.add.costume.detect_profile', return_value=profile_info), \
+                     mock.patch('character_pipeline.add.costume.init_config', side_effect=fake_init):
                     with self.assertRaisesRegex(RuntimeError, 'stop_add_init'):
                         add_costume(source, project=target, config_out=td / f'cfg_{use_work_dir}' / 'approved.json',
                                     work_dir=explicit_work if use_work_dir else None,
@@ -208,12 +208,12 @@ class TempPlacementTests(unittest.TestCase):
                         return {'status': 'PASSED' if succeed else 'FAILED', 'issues': [] if succeed else ['injected']}
 
                     args = self._export_args(td, target)
-                    with mock.patch('character_pipeline.m15_add._prepare_work', return_value={'cache_hit': False}), \
-                         mock.patch('character_pipeline.m15_add.E.needed_shared_shader_files', return_value={}), \
-                         mock.patch('character_pipeline.m15_add.E.inspect_shared_shader_folder', return_value={'actions': [], 'conflicts': []}), \
-                         mock.patch('character_pipeline.m15_add.E.build_export_candidate', return_value=candidate), \
-                         mock.patch('character_pipeline.m15_add.E.validate_exported_project', side_effect=fake_validate), \
-                         mock.patch('character_pipeline.m15_add.tempfile.mkdtemp', side_effect=wrapped_mkdtemp):
+                    with mock.patch('character_pipeline.add.costume._prepare_work', return_value={'cache_hit': False}), \
+                         mock.patch('character_pipeline.add.costume.E.needed_shared_shader_files', return_value={}), \
+                         mock.patch('character_pipeline.add.costume.E.inspect_shared_shader_folder', return_value={'actions': [], 'conflicts': []}), \
+                         mock.patch('character_pipeline.add.costume.E.build_export_candidate', return_value=candidate), \
+                         mock.patch('character_pipeline.add.costume.E.validate_exported_project', side_effect=fake_validate), \
+                         mock.patch('character_pipeline.add.costume.tempfile.mkdtemp', side_effect=wrapped_mkdtemp):
                         if succeed:
                             out = _execute_export(**args)
                             self.assertEqual(out['status'], 'PASSED')

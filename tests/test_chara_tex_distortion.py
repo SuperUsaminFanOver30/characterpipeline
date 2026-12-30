@@ -9,7 +9,7 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 TEMPLATES = TEMPLATES_ROOT / 'shaders'
 EVIDENCE = ROOT / 'research/chara_tex_distortion/evidence.json'
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline import shader_registry
+from character_pipeline.source import shader_registry
 from character_pipeline.stages import validation as V
 
 

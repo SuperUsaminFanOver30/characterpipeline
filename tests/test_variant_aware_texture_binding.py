@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import texture_binding_policy as TBP
+from character_pipeline.source import texture_binding_policy as TBP
 
 
 def _tex(name, stem='3d_tx_body2710_hq', pid=100, width=1024, height=1024):

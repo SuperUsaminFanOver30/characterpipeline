@@ -15,7 +15,7 @@ FIXTURES_DIR = TESTS_DIR / 'fixtures'
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import util as _util
+from character_pipeline.core import util as _util
 
 REPO_ROOT = Path(_util.REPO_ROOT) if _util.REPO_ROOT is not None else Path(_util.ROOT)
 ROOT = REPO_ROOT
@@ -47,7 +47,7 @@ requires_fixtures = unittest.skipUnless(
 
 
 def expected_default_assetstudio() -> str:
-    from character_pipeline import config
+    from character_pipeline.configuration import config
     name = 'AssetStudioModCLI.exe' if config.IS_WINDOWS else 'AssetStudioModCLI'
     return str((REPO_ROOT / 'tools' / 'AssetStudioModCli' / name).resolve())
 

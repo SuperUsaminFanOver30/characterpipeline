@@ -14,15 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, repo_rel, fixture_rel)
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline.util import ROOT as PKG_ROOT, resolve_user_path, workspace_root
-from character_pipeline.config import load_config
-from character_pipeline.m15_add import detect_profile, default_config_path
+from character_pipeline.core.util import ROOT as PKG_ROOT, resolve_user_path, workspace_root
+from character_pipeline.configuration.config import load_config
+from character_pipeline.add.costume import detect_profile, default_config_path
 from character_pipeline.runner import run_pipeline
 from character_pipeline.stages.discovery import discover_source
-from character_pipeline.shared_project import (
-    CANDIDATE_WORK_PROFILE, WORK_CACHE_SCHEMA_VERSION, _work_cache_key,
-)
-from character_pipeline import config_generator as CG
+from character_pipeline.shared.shared_project import CANDIDATE_WORK_PROFILE, WORK_CACHE_SCHEMA_VERSION, _work_cache_key
+from character_pipeline.configuration import config_generator as CG
 
 SUBDIR = PIPELINE_DIR
 WRAPPER = SUBDIR / 'character_pipeline'

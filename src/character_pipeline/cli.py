@@ -1,11 +1,11 @@
 from __future__ import annotations
 import argparse, json, os, sys
 from pathlib import Path
-from .util import ROOT, write_json, read_json, sha256_file, resolve_user_path, workspace_root
-from .config import DEFAULTS_ENV, load_config, find_unresolved_human_review
+from character_pipeline.core.util import ROOT, write_json, read_json, sha256_file, resolve_user_path, workspace_root
+from character_pipeline.configuration.config import DEFAULTS_ENV, load_config, find_unresolved_human_review
 from .runner import run_pipeline, validate_existing, STAGE_ORDER, STAGE_TITLES
 from .stages.discovery import discover_source
-from .errors import CliUsageError, cli_exit_code
+from character_pipeline.core.errors import CliUsageError, cli_exit_code
 
 def _print_json(v):
     print(json.dumps(v, indent=2, sort_keys=True, ensure_ascii=False))
@@ -146,7 +146,7 @@ def cmd_validate(args):
 
 def cmd_init_config(args):
     try:
-        from .config_generator import init_config
+        from character_pipeline.configuration.config_generator import init_config
         report = init_config(_user_path(args.source), _user_path(args.output) if args.output else None,
                              report=_user_path(args.report), work_dir=_user_path(args.work_dir),
                              shared_shader_root=_user_path(args.shared_shader_root),
@@ -171,7 +171,7 @@ def cmd_init_config(args):
 
 def cmd_shared_init(args):
     try:
-        from .shared_project import init_shared_project
+        from character_pipeline.shared.shared_project import init_shared_project
         rep = init_shared_project(_user_path(args.project) if args.project else None, workspace=args.workspace)
     except Exception as exc:
         return _report_failure('shared-init', exc)
@@ -181,7 +181,7 @@ def cmd_shared_init(args):
 
 def cmd_shared_sync(args, plan=False):
     try:
-        from .shared_project import shared_sync
+        from character_pipeline.shared.shared_project import shared_sync
         rep = shared_sync(_user_path(args.project) if args.project else None, _user_path(args.config),
                           work_dir=_user_path(args.work_dir),
                           plan=plan, reuse_work_dir=not getattr(args, 'no_reuse_work_dir', False),
@@ -195,7 +195,7 @@ def cmd_shared_sync(args, plan=False):
 
 def cmd_shared_remove(args):
     try:
-        from .shared_project import shared_remove
+        from character_pipeline.shared.shared_project import shared_remove
         rep = shared_remove(_user_path(args.project) if args.project else None, args.costume, workspace=args.workspace)
     except Exception as exc:
         return _report_failure('shared-remove', exc)
@@ -205,7 +205,7 @@ def cmd_shared_remove(args):
 
 def cmd_shared_validate(args):
     try:
-        from .shared_project import shared_validate
+        from character_pipeline.shared.shared_project import shared_validate
         rep = shared_validate(_user_path(args.project) if args.project else None, costume_id=args.costume, workspace=args.workspace)
     except Exception as exc:
         return _report_failure('shared-validate', exc)
@@ -215,7 +215,7 @@ def cmd_shared_validate(args):
 
 def cmd_shared_upgrade(args):
     try:
-        from .shared_project import shared_upgrade
+        from character_pipeline.shared.shared_project import shared_upgrade
         rep = shared_upgrade(_user_path(args.project) if args.project else None, action=args.action, backup_id=args.backup,
                              templates_root=_user_path(args.templates_dir), workspace=args.workspace)
     except Exception as exc:
@@ -308,7 +308,7 @@ def cmd_add(args):
     recursive = bool(getattr(args, 'recursive', False))
     batch_mode = recursive or len(raw_sources) > 1
     try:
-        from .m15_add import add_costume, M15Error
+        from character_pipeline.add.costume import add_costume, M15Error
     except Exception as exc:
         return _report_failure(command, exc)
     if not batch_mode:
@@ -403,7 +403,7 @@ def cmd_add(args):
 
 def cmd_cache_info(args):
     try:
-        from .cache_ops import cache_info
+        from character_pipeline.ops.cache_ops import cache_info
         report = cache_info(workspace=getattr(args, 'workspace', None))
     except Exception as exc:
         return _report_failure('cache-info', exc)
@@ -413,7 +413,7 @@ def cmd_cache_info(args):
 
 def cmd_cache_prune(args):
     try:
-        from .cache_ops import cache_prune
+        from character_pipeline.ops.cache_ops import cache_prune
         report = cache_prune(workspace=getattr(args, 'workspace', None),
                              apply=bool(getattr(args, 'apply', False)),
                              costume_id=getattr(args, 'costume', None),
@@ -426,7 +426,7 @@ def cmd_cache_prune(args):
 
 def cmd_doctor(args):
     try:
-        from .doctor import run_doctor, format_doctor_report
+        from character_pipeline.ops.doctor import run_doctor, format_doctor_report
         report = run_doctor(config_path=args.config, source=args.source)
     except Exception as exc:
         return _report_failure('doctor', exc)
@@ -579,7 +579,7 @@ def _add_manual_commands(sub):
 
 def build_parser():
     p = argparse.ArgumentParser(
-        prog='character_pipeline', description='M8 Character Integration Automation CLI',
+        prog='character_pipeline', description='Character Integration Automation CLI',
         epilog='Exit codes: 0 success, 1 pipeline/validation failure, 2 CLI/config/usage error. '
                'Global options --defaults PATH, --json-errors and --workspace PATH may appear before or after the subcommand. '
                'Secondary/manual commands live under the "manual" subcommand; legacy direct command names are also accepted.')

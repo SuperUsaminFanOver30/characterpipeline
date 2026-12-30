@@ -1,4 +1,4 @@
-"""M8 Blender 5.3 prototype builder: build preview blend, actions, pose validation, optional previews.
+"""Blender 5.3 prototype builder: build preview blend, actions, pose validation, optional previews.
 Usage: blender --background --python build_prototype.py -- --input-blend ... --out-blend ... --out-report ... --config ..."""
 import bpy, sys, json, math, hashlib, os
 from pathlib import Path

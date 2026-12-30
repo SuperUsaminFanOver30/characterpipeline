@@ -11,6 +11,21 @@
 7. `07_unity` — Unity 2022.3.22f1 project: FBX with persistent `externalObjects` + `materialImportMode: 2`, ready Base/HQ prefabs, neutral C# controller/editor, canonical mapping resource, scene, provenance, Unity Editor validator script.
 8. `08_validation` — static validation of shader gates, material `m_TexEnvs`, required texture GUIDs, FBX remaps/prefabs/single mapping, project/input-system/playables/camera fixes, animations/direct pose playback, leftover names, provenance.
 
+## Package layout
+
+`src/character_pipeline/` is organized into subsystem packages:
+
+- `core/` — `util`, `errors`, `locking`, `fingerprint`, `inspector_runtime`
+- `configuration/` — `config`, `config_generator`, `init_config`, `policy_defaults`, `provenance`, `cg_common`
+- `source/` — source parsing, classification, derivation and verification helpers (`asset_classifier`, `source_anim`, `source_geom`, `source_profiles`, `clip_naming`, `texture_binding_policy`, `shader_registry`, `derive_*`, `prepare_source`, `verify_draft`)
+- `add/` — `costume`, `assets`, `anim_writer`, `unity_emit`
+- `shared/` — shared-project implementation modules (`shared_*`)
+- `ops/` — `doctor`, `cache_ops`
+- `stages/` — the eight pipeline stage modules
+- Package root keeps `__init__.py`, `__main__.py`, `cli.py`, `runner.py`, `_vendor/`, and `resources/`.
+
+Old top-level module paths such as `character_pipeline.config` are intentionally not shimmed; import from the subsystem packages instead.
+
 ## Unity Editor validator (external, NOT_TESTED here)
 
 Generated at `Assets/<asset-root>/Editor/CharacterEditorValidator.cs`.
@@ -61,7 +76,7 @@ Tests include invalid config/duplicate mapping/resume-mismatch/batch-failure beh
 - JSON defaults/config loading accepts UTF-8 with or without BOM (`utf-8-sig`); generated files are written UTF-8 without BOM.
 - `--defaults`/`CHARACTER_PIPELINE_DEFAULTS` resolve relative paths against the override file directory and are accepted before or after the subcommand; Windows user defaults use `%APPDATA%\character_pipeline\defaults.json`. `--json-errors` emits structured JSON errors on stdout. `doctor` includes per-failure remediation hints and runs AssetStudio `--help` with the configured `DOTNET_ROOT` so present-but-broken executables fail.
 - The bash wrapper `character_pipeline` is POSIX-only; Windows uses the installed console script `character_pipeline.exe` or `python -m character_pipeline`.
-- Windows long-path handling (`LongPathsEnabled=0`): file reads/writes, JSON parsing, cache inventory/deletion and temp cleanup normalize paths through the `\\?\` extended-length prefix helper in `util.py`; `init_config` cleanup is best-effort and never masks the original exception. Very deep AssetStudio dump trees may still exceed legacy limits in third-party tools; a short workspace root (for example `C:\cpws`) remains a safe workaround.
+- Windows long-path handling (`LongPathsEnabled=0`): file reads/writes, JSON parsing, cache inventory/deletion and temp cleanup normalize paths through the `\\?\` extended-length prefix helper in `core/util.py`; `init_config` cleanup is best-effort and never masks the original exception. Very deep AssetStudio dump trees may still exceed legacy limits in third-party tools; a short workspace root (for example `C:\cpws`) remains a safe workaround.
 - `validate_workspace.py` ignores `init-config`'s default `draft.json` and `*.report.json` artifacts under `configs/`; only approved/ready configs affect exit status.
 - `scripts/setup_windows.ps1` silences PowerShell progress, verifies pinned SHA-256 checksums (use `-SkipBlenderChecksum` to opt out for a custom Blender zip), extracts tools to a temp directory before swapping (preferring `tar.exe -xf` with a .NET ZipFile fallback instead of PowerShell 5.1 `Expand-Archive`), repairs incomplete AssetStudio folders, and checks `venv`/`pip` exit codes.
 

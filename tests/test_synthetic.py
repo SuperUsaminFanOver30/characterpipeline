@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline.util import stable_guid, sha256_file
+from character_pipeline.core.util import stable_guid, sha256_file
 from character_pipeline.stages import validation as V
 
 class SyntheticTests(unittest.TestCase):

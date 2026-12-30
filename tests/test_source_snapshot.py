@@ -11,11 +11,11 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline.config import load_config
-from character_pipeline import config_generator as CG
-from character_pipeline import shared_project as SP
+from character_pipeline.configuration.config import load_config
+from character_pipeline.configuration import config_generator as CG
+from character_pipeline.shared import shared_project as SP
 from character_pipeline import runner as runner_mod
-from character_pipeline.m15_add import _clip_names_from_report
+from character_pipeline.add.costume import _clip_names_from_report
 from character_pipeline.stages import discovery as discovery_stage, analysis as analysis_stage
 
 
@@ -150,7 +150,7 @@ class SourceSnapshotTests(unittest.TestCase):
             self.assertEqual(marker_data['cache_key'], SP._work_cache_key(cfg))
 
     def test_promote_source_snapshot_rewrites_raw_and_json_escaped_windows_paths(self):
-        from character_pipeline.shared_work_cache import _rewrite_embedded_paths
+        from character_pipeline.shared.shared_work_cache import _rewrite_embedded_paths
         old = r'C:\Users\Test\Desktop\staging\init_work'
         new = r'C:\Users\Test\Desktop\final_work'
         report = json.dumps({'results': [{'output_path': old + r'\stages\01_discovery\x.unity3d'}]})

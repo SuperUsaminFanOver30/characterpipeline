@@ -1,10 +1,9 @@
 from __future__ import annotations
 import json, re, shutil, hashlib
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, stable_guid, resource_path, resource_text, path_for_io, remove_tree
-from ..config import configured_variants, is_hq_only, resolve_unity_template_project
-from ..unity_emit import (render_meta, native_meta, render_fbx_meta, render_prefab_yaml,
-                           render_standalone_controller_cs, apply_cs_profile_tokens)
+from character_pipeline.core.util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, stable_guid, resource_path, resource_text, path_for_io, remove_tree
+from character_pipeline.configuration.config import configured_variants, is_hq_only, resolve_unity_template_project
+from character_pipeline.add.unity_emit import render_meta, native_meta, render_fbx_meta, render_prefab_yaml, render_standalone_controller_cs, apply_cs_profile_tokens
 
 STAGE_ID = "07_unity"
 

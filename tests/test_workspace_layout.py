@@ -12,19 +12,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline.util import workspace_root, json_hash, sha256_file, tree_manifest
-from character_pipeline.config import load_config
+from character_pipeline.core.util import workspace_root, json_hash, sha256_file, tree_manifest
+from character_pipeline.configuration.config import load_config
 from character_pipeline.runner import (
     StageContext, run_pipeline, STAGE_ORDER,
     WORK_PROFILE_CANDIDATE_ASSETS, WORK_PROFILE_FULL,
 )
 from character_pipeline.stages import validation as validation_stage
 from character_pipeline.stages import discovery as discovery_stage, analysis as analysis_stage
-from character_pipeline.m15_add import default_config_path
-from character_pipeline.shared_project import (
-    CANDIDATE_WORK_PROFILE, CANDIDATE_WORK_STAGES, WORK_CACHE_SCHEMA_VERSION,
-    _prepare_work, _stage_required_artifacts, _work_cache_key, init_shared_project,
-)
+from character_pipeline.add.costume import default_config_path
+from character_pipeline.shared.shared_project import CANDIDATE_WORK_PROFILE, CANDIDATE_WORK_STAGES, WORK_CACHE_SCHEMA_VERSION, _prepare_work, _stage_required_artifacts, _work_cache_key, init_shared_project
 
 
 class WorkspaceLayoutTests(unittest.TestCase):
@@ -419,14 +416,14 @@ class CandidateWorkProfileTests(unittest.TestCase):
     @requires_fixtures
     def test_candidate_cache_key_covers_schema_profile_and_stage_list(self):
         cfg = load_config(self.CFG_PATH)
-        with mock.patch('character_pipeline.shared_project._pipeline_code_digest', return_value='code'):
+        with mock.patch('character_pipeline.shared.shared_project._pipeline_code_digest', return_value='code'):
             base = _work_cache_key(cfg)
-            with mock.patch('character_pipeline.shared_project.WORK_CACHE_SCHEMA_VERSION',
+            with mock.patch('character_pipeline.shared.shared_project.WORK_CACHE_SCHEMA_VERSION',
                             WORK_CACHE_SCHEMA_VERSION + 1):
                 self.assertNotEqual(_work_cache_key(cfg), base)
-            with mock.patch('character_pipeline.shared_project.CANDIDATE_WORK_PROFILE', 'other_profile'):
+            with mock.patch('character_pipeline.shared.shared_project.CANDIDATE_WORK_PROFILE', 'other_profile'):
                 self.assertNotEqual(_work_cache_key(cfg), base)
-            with mock.patch('character_pipeline.shared_project.CANDIDATE_WORK_STAGES',
+            with mock.patch('character_pipeline.shared.shared_project.CANDIDATE_WORK_STAGES',
                             CANDIDATE_WORK_STAGES + ('06_blender',)):
                 self.assertNotEqual(_work_cache_key(cfg), base)
             self.assertEqual(_work_cache_key(cfg), base)

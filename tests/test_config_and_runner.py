@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline.config import load_config, validate_config
+from character_pipeline.configuration.config import load_config, validate_config
 from character_pipeline.runner import run_pipeline
 from character_pipeline.stages.discovery import discover_source
 from character_pipeline.cli import main

@@ -14,13 +14,9 @@ ABE_CFG = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
 ABE_RUN = FIXTURES / 'runs/m08_abe'
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline.config import load_config
+from character_pipeline.configuration.config import load_config
 from character_pipeline.stages import validation as V
-from character_pipeline.util import (
-    ForbiddenTokenMatcher,
-    compile_forbidden_token_matcher,
-    contains_forbidden_token,
-)
+from character_pipeline.core.util import ForbiddenTokenMatcher, compile_forbidden_token_matcher, contains_forbidden_token
 
 
 class ForbiddenTokenDifferentialTests(unittest.TestCase):

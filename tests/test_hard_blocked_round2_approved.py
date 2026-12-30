@@ -8,18 +8,10 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import config as config_mod
-from character_pipeline.config_generator import (
-    InitConfigError,
-    _assert_no_ignored_dependency,
-    _expected_bundle_names,
-    _ignored_bundle_role,
-    _validate_ignored_body_variant_bundles,
-    _validate_ignored_texture_bundles,
-    plan_source_bundle_set,
-)
-from character_pipeline import clip_naming, source_anim
-from character_pipeline.anim_writer import make_editor_anim_yaml
+from character_pipeline.configuration import config as config_mod
+from character_pipeline.configuration.config_generator import InitConfigError, _assert_no_ignored_dependency, _expected_bundle_names, _ignored_bundle_role, _validate_ignored_body_variant_bundles, _validate_ignored_texture_bundles, plan_source_bundle_set
+from character_pipeline.source import clip_naming, source_anim
+from character_pipeline.add.anim_writer import make_editor_anim_yaml
 
 
 def _bundle_record(type_name, path_id, data):

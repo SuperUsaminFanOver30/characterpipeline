@@ -11,7 +11,7 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
-from character_pipeline.cache_ops import cache_info, cache_prune
+from character_pipeline.ops.cache_ops import cache_info, cache_prune
 
 
 def _snapshot(root: Path):

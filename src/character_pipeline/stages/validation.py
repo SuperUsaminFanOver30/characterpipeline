@@ -1,9 +1,9 @@
 from __future__ import annotations
 import json, re, struct, hashlib
 from pathlib import Path
-from ..util import ROOT, read_json, write_json, sha256_file, compile_forbidden_token_matcher
-from ..errors import ConfigValidationError, ValidationFailedError
-from ..config import configured_variants, is_hq_only
+from character_pipeline.core.util import ROOT, read_json, write_json, sha256_file, compile_forbidden_token_matcher
+from character_pipeline.core.errors import ConfigValidationError, ValidationFailedError
+from character_pipeline.configuration.config import configured_variants, is_hq_only
 
 STAGE_ID = "08_validation"
 STATUS_VALUES = ('PASSED', 'FAILED', 'REQUIRES_MANUAL_REVIEW', 'NOT_TESTED', 'BLOCKED')
@@ -179,7 +179,7 @@ def validate_project(cfg, run_dir: Path, stage4_dir: Path | None = None, stage3_
                 plan = next((x for x in cfg['materials']['material_plan'] if x['variant'] == (label.lower()) and x['name'] == slot['material']), None)
                 if plan is None: map_issues.append(f"slot material not in config plan {slot['material']}"); continue
                 # required slots are derived from source bindings recorded by stage 04 from fresh dumps.
-                # Old M8 runs have a stage04 report without source_binding_state: fall back to its required flags.
+                # Older runs have a stage04 report without source_binding_state: fall back to its required flags.
                 s4mat = stage4_index.get((label.lower(), slot['material']))
                 binding_specs = []
                 if s4mat and s4mat.get('texture_bindings'):

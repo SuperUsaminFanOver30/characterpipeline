@@ -8,22 +8,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import fingerprint as FP
-from character_pipeline import m15_assets
-from character_pipeline import shared_candidate, shared_manifests, shared_project
-from character_pipeline import shared_snapshot
-from character_pipeline import source_anim as A
-from character_pipeline import source_geom as G
-from character_pipeline import util
+from character_pipeline.core import fingerprint as FP
+from character_pipeline.add import assets
+from character_pipeline.shared import shared_candidate, shared_manifests, shared_project
+from character_pipeline.shared import shared_snapshot
+from character_pipeline.source import source_anim as A
+from character_pipeline.source import source_geom as G
+from character_pipeline.core import util
 
 
 class DeadCodeCleanupTests(unittest.TestCase):
     def test_dead_private_helpers_removed_and_public_compat_helpers_deprecated(self):
         for obj, name in (
-            (m15_assets, '_rb_meta'),
-            (m15_assets, 'guaranteed_parent_dirs'),
-            (m15_assets, '_copy_with_guid'),
-            (m15_assets, 'shader_files_candidate'),
+            (assets, '_rb_meta'),
+            (assets, 'guaranteed_parent_dirs'),
+            (assets, '_copy_with_guid'),
+            (assets, 'shader_files_candidate'),
             (shared_manifests, '_meta_template_for_rel'),
             (shared_snapshot, '_all_project_meta_guids'),
             (shared_candidate, '_add_file_entry'),
@@ -57,12 +57,12 @@ class PipelineCodeHashCleanupTests(unittest.TestCase):
                 (templates / 'blender/integration/integration_validator.py', '# legacy validator\n'),
                 (templates / 'blender/integration/material_reconstruction.py', '# legacy material\n'),
                 (templates / 'shaders/UnlitTexture.shader', 'Shader "Unlit" {}\n'),
-                (src / 'util.py', 'X = 1\n'),
+                (src / 'core' / 'util.py', 'X = 1\n'),
             ):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding='utf-8')
             first = FP.pipeline_code_hashes(root)
-            self.assertIn('src/character_pipeline/util.py', first)
+            self.assertIn('src/character_pipeline/core/util.py', first)
             self.assertIn('src/character_pipeline/resources/templates/blender/combine_character.py', first)
             self.assertIn('src/character_pipeline/resources/templates/shaders/UnlitTexture.shader', first)
             self.assertFalse(any('integration/rendering.py' in k or 'integration_validator.py' in k

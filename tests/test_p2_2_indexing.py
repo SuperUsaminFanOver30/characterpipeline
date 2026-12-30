@@ -11,11 +11,11 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 TEMPLATES = TEMPLATES_ROOT / 'shaders'
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import shader_registry
+from character_pipeline.source import shader_registry
 from character_pipeline.runner import StageContext, WORK_PROFILE_CANDIDATE_ASSETS
 from character_pipeline.stages import analysis as analysis_stage
 from character_pipeline.stages import materials as materials_stage
-from character_pipeline.util import write_json
+from character_pipeline.core.util import write_json
 
 
 class MaterialIndexingTests(unittest.TestCase):

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import util
+from character_pipeline.core import util
 from character_pipeline.runner import StageContext, _execute_pipeline_stage
 
 

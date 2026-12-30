@@ -12,14 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, expected_default_assetstudio)
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline.config_generator import (
-    InitConfigError, _parse_head_identity, _expected_bundle_names, _bundle_role,
-    _validate_roles_against_content, _material_texture_bindings, _select_template_set,
-    _Provenance, derive_draft_from_dumps, verify_draft_independent, init_config,
-    derive_forbidden_tokens_for_target,
-)
-from character_pipeline import config as config_mod
-from character_pipeline.config import find_unresolved_human_review
+from character_pipeline.configuration.config_generator import InitConfigError, _parse_head_identity, _expected_bundle_names, _bundle_role, _validate_roles_against_content, _material_texture_bindings, _select_template_set, _Provenance, derive_draft_from_dumps, verify_draft_independent, init_config, derive_forbidden_tokens_for_target
+from character_pipeline.configuration import config as config_mod
+from character_pipeline.configuration.config import find_unresolved_human_review
 from character_pipeline.cli import main as cli_main
 
 
@@ -184,7 +179,7 @@ class InitConfigDerivationTests(unittest.TestCase):
         self.assertTrue(config_mod.DEFAULTS_PATH.is_file())
 
     def test_provenance_covers_every_generated_leaf_and_lists_human_choices(self):
-        from character_pipeline.config_generator import _flatten_paths
+        from character_pipeline.configuration.config_generator import _flatten_paths
         effective = self.report['effective_config']
         eff_leaves = {p for p, _ in _flatten_paths(effective)}
         draft_leaves = {p for p, _ in _flatten_paths(self.draft)}

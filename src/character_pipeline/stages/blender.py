@@ -1,8 +1,8 @@
 from __future__ import annotations
 import json, shutil
 from pathlib import Path
-from ..util import ROOT, read_json, write_json, run_command, resource_path, resolve_config_path, remove_tree
-from ..config import is_hq_only
+from character_pipeline.core.util import ROOT, read_json, write_json, run_command, resource_path, resolve_config_path, remove_tree
+from character_pipeline.configuration.config import is_hq_only
 
 STAGE_ID = "06_blender"
 import struct, zlib

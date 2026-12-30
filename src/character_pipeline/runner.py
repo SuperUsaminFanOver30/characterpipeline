@@ -3,13 +3,11 @@ import shutil
 import traceback
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
-from .config import config_hash, load_config, find_unresolved_human_review, is_hq_only, preflight_tool_paths
-from .util import ROOT, read_json, write_json, tree_manifest, json_hash, resolve_user_path, workspace_root, ensure_workspace
-from .fingerprint import (
-    SourceManifest, build_source_manifest, pipeline_code_hashes, tool_identities,
-)
+from character_pipeline.configuration.config import config_hash, load_config, find_unresolved_human_review, is_hq_only, preflight_tool_paths
+from character_pipeline.core.util import ROOT, read_json, write_json, tree_manifest, json_hash, resolve_user_path, workspace_root, ensure_workspace
+from character_pipeline.core.fingerprint import SourceManifest, build_source_manifest, pipeline_code_hashes, tool_identities
 from . import __version__
-from .errors import CliUsageError, ConfigValidationError
+from character_pipeline.core.errors import CliUsageError, ConfigValidationError
 
 STAGE_ORDER = ['01_discovery','02_analysis','03_geometry','04_materials','05_animation','06_blender','07_unity','08_validation']
 STAGE_DEPENDENCIES = {

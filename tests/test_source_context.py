@@ -14,10 +14,10 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import config_generator as CG
-from character_pipeline import source_anim as A
-from character_pipeline import source_geom as G
-from character_pipeline.config import load_config
+from character_pipeline.configuration import config_generator as CG
+from character_pipeline.source import source_anim as A
+from character_pipeline.source import source_geom as G
+from character_pipeline.configuration.config import load_config
 from character_pipeline.runner import StageContext
 from character_pipeline.stages import animation as animation_stage
 

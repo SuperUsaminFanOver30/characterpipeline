@@ -11,7 +11,7 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import source_geom as G
+from character_pipeline.source import source_geom as G
 
 
 class _TrackedFile:

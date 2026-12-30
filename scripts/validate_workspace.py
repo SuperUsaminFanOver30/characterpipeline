@@ -16,10 +16,10 @@ from pathlib import Path
 PIPELINE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PIPELINE_DIR / 'src'))
 
-from character_pipeline.config import find_unresolved_human_review, load_config
-from character_pipeline import m15_assets as E
-from character_pipeline.shared_project import validate_shared_project
-from character_pipeline.util import resolve_user_path, workspace_root
+from character_pipeline.configuration.config import find_unresolved_human_review, load_config
+from character_pipeline.add import assets as E
+from character_pipeline.shared.shared_project import validate_shared_project
+from character_pipeline.core.util import resolve_user_path, workspace_root
 
 
 def validate_workspace(workspace=None, *, shared_project=None, export_project=None) -> dict:

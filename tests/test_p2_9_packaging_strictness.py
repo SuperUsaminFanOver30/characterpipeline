@@ -17,14 +17,14 @@ FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
-from character_pipeline import config
-from character_pipeline import source_geom as G
-from character_pipeline import shared_project as SP
-from character_pipeline.config_generator import InitConfigError
-from character_pipeline.config_generator import verify_draft_independent
+from character_pipeline.configuration import config
+from character_pipeline.source import source_geom as G
+from character_pipeline.shared import shared_project as SP
+from character_pipeline.configuration.config_generator import InitConfigError
+from character_pipeline.configuration.config_generator import verify_draft_independent
 from character_pipeline.runner import StageContext, WORK_PROFILE_CANDIDATE_ASSETS
 from character_pipeline.stages import analysis as analysis_stage
-from character_pipeline.util import resource_text, resource_path, templates_root, write_json
+from character_pipeline.core.util import resource_text, resource_path, templates_root, write_json
 
 
 def _minimal_raw_config():
@@ -192,7 +192,7 @@ class WheelPackagingTests(unittest.TestCase):
                             'character_pipeline/_vendor/unity_bundle_inspector/cli.py',
                             'character_pipeline/_vendor/unity_bundle_inspector/core.py',
                             'character_pipeline/_vendor/unity_bundle_inspector/lz4.py',
-                            'character_pipeline/inspector_runtime.py'):
+                            'character_pipeline/core/inspector_runtime.py'):
                     self.assertIn(rel, names)
                 ctrl = zf.read('character_pipeline/resources/templates/shared/runtime/CharacterPrototypeController.cs')
                 self.assertIn(b'class __CONTROLLER__', ctrl)
@@ -216,7 +216,7 @@ class WheelPackagingTests(unittest.TestCase):
             probe = subprocess.run(
                 [sys.executable, '-B', '-c', (
                     'import json; from pathlib import Path; '
-                    'from character_pipeline import config, shared_project, util; '
+                    'from character_pipeline.configuration import config; from character_pipeline.shared import shared_project; from character_pipeline.core import util; '
                     'd=config.load_defaults(); '
                     'files, manifest = shared_project.build_shared_payload(); '
                     'print(json.dumps({"root": str(util.ROOT), "repo_root": str(util.REPO_ROOT), '

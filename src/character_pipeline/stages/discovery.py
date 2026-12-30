@@ -1,10 +1,9 @@
 from __future__ import annotations
 import json, shutil, tempfile
 from pathlib import Path
-from ..util import (ROOT, read_json, write_json, sha256_file, run_command, resolve_user_path, path_for_io, remove_tree,
-                    resolve_config_source_root, prepare_selected_source, source_ignored_files)
-from ..inspector_runtime import inspector_command, inspector_env
-from ..config import is_hq_only
+from character_pipeline.core.util import ROOT, read_json, write_json, sha256_file, run_command, resolve_user_path, path_for_io, remove_tree, resolve_config_source_root, prepare_selected_source, source_ignored_files
+from character_pipeline.core.inspector_runtime import inspector_command, inspector_env
+from character_pipeline.configuration.config import is_hq_only
 from ..runner import WORK_PROFILE_CANDIDATE_ASSETS
 
 STAGE_ID = "01_discovery"

@@ -24,8 +24,8 @@ class LazyImportTests(unittest.TestCase):
             'import character_pipeline.cli as cli\n'
             'cli.build_parser()\n'
             'print(json.dumps({\n'
-            '  "config_generator": "character_pipeline.config_generator" in sys.modules,\n'
-            '  "derive_draft": "character_pipeline.derive_draft" in sys.modules,\n'
+            '  "config_generator": "character_pipeline.configuration.config_generator" in sys.modules,\n'
+            '  "derive_draft": "character_pipeline.source.derive_draft" in sys.modules,\n'
             '  "stages_blender": "character_pipeline.stages.blender" in sys.modules,\n'
             '  "stages_unity": "character_pipeline.stages.unity" in sys.modules,\n'
             '}))\n')
@@ -39,13 +39,13 @@ class LazyImportTests(unittest.TestCase):
             'import contextlib, io, sys\n'
             'from types import SimpleNamespace\n'
             'import character_pipeline.cli as cli\n'
-            'before = "character_pipeline.config_generator" in sys.modules\n'
+            'before = "character_pipeline.configuration.config_generator" in sys.modules\n'
             'args = SimpleNamespace(source="/nonexistent/p29_source", output=None, report=None,\n'
             '                       work_dir=None, shared_shader_root=None, variant_profile="standard",\n'
             '                       workspace=None, run_id="init_config")\n'
             'with contextlib.redirect_stderr(io.StringIO()):\n'
             '    rc = cli.cmd_init_config(args)\n'
-            'after = "character_pipeline.config_generator" in sys.modules\n'
+            'after = "character_pipeline.configuration.config_generator" in sys.modules\n'
             'print(before, after, rc)\n')
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertEqual(cp.stdout.strip(), 'False True 1')

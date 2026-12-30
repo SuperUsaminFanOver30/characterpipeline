@@ -17,10 +17,10 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import locking
-from character_pipeline import shared_project as SP
-from character_pipeline import m15_add as M15
-from character_pipeline import m15_assets as E
+from character_pipeline.core import locking
+from character_pipeline.shared import shared_project as SP
+from character_pipeline.add import costume as M15
+from character_pipeline.add import assets as E
 
 
 class ProjectLockTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class ProjectLockTests(unittest.TestCase):
                     pass
                 script = (
                     "import sys\n"
-                    "from character_pipeline.locking import project_lock, ProjectLockError\n"
+                    "from character_pipeline.core.locking import project_lock, ProjectLockError\n"
                     "try:\n"
                     "    with project_lock(sys.argv[1], 'child', workspace=sys.argv[2]):\n"
                     "        print('ACQUIRED')\n"
@@ -72,7 +72,7 @@ class ProjectLockTests(unittest.TestCase):
     def test_cli_import_failure_returns_clean_error_without_traceback(self):
         from character_pipeline import cli
         err = io.StringIO()
-        with mock.patch.dict(sys.modules, {'character_pipeline.shared_project': None}):
+        with mock.patch.dict(sys.modules, {'character_pipeline.shared.shared_project': None}):
             with contextlib.redirect_stderr(err):
                 rc = cli.main(['shared-init'])
         self.assertEqual(rc, 1)
@@ -96,7 +96,7 @@ class ProjectLockTests(unittest.TestCase):
                 self.assertEqual(data['pid'], os.getpid())
                 child = subprocess.run(
                     [sys.executable, '-B', '-c',
-                     'import sys; from character_pipeline.locking import project_lock, ProjectLockError\n'
+                     'import sys; from character_pipeline.core.locking import project_lock, ProjectLockError\n'
                      'try:\n'
                      '    with project_lock(sys.argv[1], "child", workspace=sys.argv[2]):\n'
                      '        print("ACQUIRED")\n'
@@ -233,7 +233,7 @@ class ProjectLockTests(unittest.TestCase):
                 workspace=ws,
                 run_id='r1',
             )
-            with mock.patch('character_pipeline.m15_add._prepare_work', return_value={'cache_hit': True}), \
+            with mock.patch('character_pipeline.add.costume._prepare_work', return_value={'cache_hit': True}), \
                  mock.patch.object(E, 'needed_shared_shader_files', return_value={}), \
                  mock.patch.object(E, 'inspect_shared_shader_folder', return_value={'actions': [], 'conflicts': []}), \
                  mock.patch.object(E, 'build_export_candidate', return_value=candidate):

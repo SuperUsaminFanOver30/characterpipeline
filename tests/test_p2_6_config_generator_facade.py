@@ -9,11 +9,9 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
 
-from character_pipeline import (cg_common, derive_animation, derive_draft, derive_geometry,
-                                derive_materials, init_config as init_config_module,
-                                policy_defaults, prepare_source, provenance, source_profiles,
-                                verify_draft)
-from character_pipeline import config_generator as CG
+from character_pipeline.configuration import cg_common, init_config as init_config_module, policy_defaults, provenance
+from character_pipeline.source import derive_animation, derive_draft, derive_geometry, derive_materials, prepare_source, source_profiles, verify_draft
+from character_pipeline.configuration import config_generator as CG
 
 
 class ConfigGeneratorFacadeTests(unittest.TestCase):

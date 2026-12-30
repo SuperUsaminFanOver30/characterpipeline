@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline.config import load_config
+from character_pipeline.configuration.config import load_config
 from character_pipeline.stages import validation as V
 from character_pipeline.stages.animation import validate_recursive_target_paths
 

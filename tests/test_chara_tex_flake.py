@@ -9,8 +9,8 @@ from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT
 TEMPLATES = TEMPLATES_ROOT / 'shaders'
 EVIDENCE = ROOT / 'research/chara_tex_flake/chara_tex_flake_evidence.json'
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline import shader_registry
-from character_pipeline.config_generator import _Provenance, _select_template_set
+from character_pipeline.source import shader_registry
+from character_pipeline.configuration.config_generator import _Provenance, _select_template_set
 
 
 class CharaTexFlakeApprovalTests(unittest.TestCase):

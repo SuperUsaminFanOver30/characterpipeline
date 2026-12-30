@@ -9,13 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
 FIXTURES = FIXTURES_DIR
 sys.path.insert(0, str(SRC_DIR))
-from character_pipeline.config_generator import (
-    InitConfigError, _Provenance, _validate_roles_against_content,
-    derive_draft_from_dumps, verify_draft_independent,
-)
-from character_pipeline.m15_add import detect_profile
+from character_pipeline.configuration.config_generator import InitConfigError, _Provenance, _validate_roles_against_content, derive_draft_from_dumps, verify_draft_independent
+from character_pipeline.add.costume import detect_profile
 from character_pipeline.stages.discovery import discover_source
-from character_pipeline.util import prepare_selected_source, source_ignored_files, contains_forbidden_token
+from character_pipeline.core.util import prepare_selected_source, source_ignored_files, contains_forbidden_token
 
 
 class NonShaderFixTests(unittest.TestCase):
