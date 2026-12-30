@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import shutil
 from pathlib import Path
 
 from .config import bundled_unity_template_project, load_config
 from .util import (ROOT, ensure_workspace, read_json, resolve_user_path, sha256_file, stable_guid,
-                   workspace_root, write_json, write_text)
+                   workspace_root, write_json, write_text, path_for_io, extended_path, remove_tree)
 from .shared_candidate import (_atomic_copy_file, _atomic_write_bytes, _build_costume_candidate,
                                _build_migration_record, _candidate_staging_dir, _copy_stream,
                                _diff_file_sets, _validate_candidate_config)
@@ -56,8 +57,9 @@ def _init_shared_project_impl(project, *, templates_root=None, workspace=None) -
     payload_files, payload_manifest = build_shared_payload(templates_root)
     for rel in sorted(payload_files):
         p = project / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(payload_files[rel]['content'])
+        io_p = path_for_io(p)
+        io_p.parent.mkdir(parents=True, exist_ok=True)
+        io_p.write_bytes(payload_files[rel]['content'])
     _write_folder_metas(project, project / 'Assets')
     project_files = {}
     for rel in _project_files(project):
@@ -94,7 +96,7 @@ def _init_shared_project_impl(project, *, templates_root=None, workspace=None) -
 def _backup_costume_state(project: Path, cid: str, backup_dir: Path):
     backup_dir.mkdir(parents=True, exist_ok=True)
     target = project / 'Assets/Characters' / cid
-    if target.exists():
+    if path_for_io(target).exists():
         shutil.copytree(target, backup_dir / 'costume')
     root_meta = project / 'Assets/Characters' / (cid + '.meta')
     if root_meta.is_file():
@@ -109,26 +111,26 @@ def _backup_costume_state(project: Path, cid: str, backup_dir: Path):
 
 def _restore_costume_state(project: Path, cid: str, backup_dir: Path):
     target = project / 'Assets/Characters' / cid
-    if target.exists():
-        shutil.rmtree(target)
-    if (backup_dir / 'costume').exists():
-        shutil.copytree(backup_dir / 'costume', target)
+    if path_for_io(target).exists():
+        remove_tree(target)
+    if path_for_io(backup_dir / 'costume').exists():
+        shutil.copytree(extended_path(backup_dir / 'costume'), extended_path(target))
     root_meta = project / 'Assets/Characters' / (cid + '.meta')
-    if (backup_dir / 'root.meta').is_file():
-        shutil.copy2(backup_dir / 'root.meta', root_meta)
-    elif root_meta.is_file():
+    if path_for_io(backup_dir / 'root.meta').is_file():
+        shutil.copy2(extended_path(backup_dir / 'root.meta'), extended_path(root_meta))
+    elif path_for_io(root_meta).is_file():
         root_meta.unlink()
     mpath = project / COSTUME_MANIFEST_DIR / f'{cid}.json'
-    if (backup_dir / 'manifest.json').exists():
-        mpath.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(backup_dir / 'manifest.json', mpath)
-    elif mpath.exists():
+    if path_for_io(backup_dir / 'manifest.json').exists():
+        path_for_io(mpath).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(extended_path(backup_dir / 'manifest.json'), extended_path(mpath))
+    elif path_for_io(mpath).exists():
         mpath.unlink()
     mig = project / MIGRATION_DIR / f'{cid}.json'
-    if (backup_dir / 'migration.json').exists():
-        mig.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(backup_dir / 'migration.json', mig)
-    elif mig.exists():
+    if path_for_io(backup_dir / 'migration.json').exists():
+        path_for_io(mig).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(extended_path(backup_dir / 'migration.json'), extended_path(mig))
+    elif path_for_io(mig).exists():
         mig.unlink()
 
 def shared_sync(project=None, config=None, *, work_dir=None, plan=False, reuse_work_dir=True, use_m15_runtime_clips=False,
@@ -214,7 +216,7 @@ def shared_sync(project=None, config=None, *, work_dir=None, plan=False, reuse_w
                     if candidate_files[rel].get('kind') == 'debug_scene':
                         old_f = old_files.get(rel)
                         cur = project / rel
-                        if old_f and cur.is_file():
+                        if old_f and path_for_io(cur).is_file():
                             cur_sha = sha256_file(cur)
                             if cur_sha != old_f.get('sha256'):
                                 # allowed re-saved scene -> preserve current bytes in staged output
@@ -225,14 +227,14 @@ def shared_sync(project=None, config=None, *, work_dir=None, plan=False, reuse_w
             # Transactional backup
             backup_dir = project / STAGING_DIR / f'backup_sync_{cid}'
             if backup_dir.exists():
-                shutil.rmtree(backup_dir)
+                remove_tree(backup_dir)
             _backup_costume_state(project, cid, backup_dir)
             try:
                 target_root = project / 'Assets/Characters' / cid
                 # Write candidate files from the staged candidate without retaining payload bytes.
                 for rel, rec in sorted(candidate_files.items()):
                     staged = Path(staging_dir) / rel
-                    if not staged.is_file():
+                    if not path_for_io(staged).is_file():
                         raise RuntimeError(f'staged candidate file missing during commit: {rel}')
                     _atomic_copy_file(project / rel, staged)
                 # Remove stale previously owned files (e.g. Base files when Base disabled).
@@ -240,8 +242,8 @@ def shared_sync(project=None, config=None, *, work_dir=None, plan=False, reuse_w
                 for rel in sorted(old_files):
                     if rel not in candidate['files']:
                         p = project / rel
-                        if p.is_file():
-                            p.unlink()
+                        if path_for_io(p).is_file():
+                            os.unlink(extended_path(p))
                             removed_paths.append(rel)
                 # Clean empty dirs under costume folder
                 if target_root.is_dir():
@@ -332,21 +334,21 @@ def _shared_remove_impl(project=None, costume_id: str = None, *, workspace=None,
         _fail(f'costume not installed in shared project: {costume_id}')
     backup_dir = project / STAGING_DIR / f'backup_remove_{costume_id}'
     if backup_dir.exists():
-        shutil.rmtree(backup_dir)
+        remove_tree(backup_dir)
     _backup_costume_state(project, costume_id, backup_dir)
     removed_files = sorted(manifests[costume_id].get('files', {}))
     try:
         target = project / 'Assets/Characters' / costume_id
-        if target.exists():
-            shutil.rmtree(target)
+        if path_for_io(target).exists():
+            remove_tree(target)
         root_meta = project / 'Assets/Characters' / (costume_id + '.meta')
-        if root_meta.is_file():
+        if path_for_io(root_meta).is_file():
             root_meta.unlink()
         mpath = project / COSTUME_MANIFEST_DIR / f'{costume_id}.json'
-        if mpath.exists():
+        if path_for_io(mpath).exists():
             mpath.unlink()
         mig = project / MIGRATION_DIR / f'{costume_id}.json'
-        if mig.exists():
+        if path_for_io(mig).exists():
             mig.unlink()
         validation = validate_project(project, write_report=True)
         if validation['status'] != 'PASSED':
@@ -435,7 +437,7 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
             _fail(f'invalid backup id: {backup_id}')
         bdir = project / UPGRADE_BACKUP_DIR / backup_id
         meta_p = bdir / 'backup.json'
-        if not meta_p.is_file():
+        if not path_for_io(meta_p).is_file():
             _fail(f'shared-upgrade backup not found: {backup_id}')
         meta = read_json(meta_p)
         current_payload = shared_manifest.get('shared_payload', {})
@@ -443,12 +445,12 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
         # Restore old payload files; delete files added after backup.
         for rel in sorted(set(current_payload) - set(meta.get('old_payload', {}))):
             p = project / rel
-            if p.is_file():
+            if path_for_io(p).is_file():
                 p.unlink()
         for rel in sorted(meta.get('old_payload', {})):
             src = backup_files / rel
-            if src.is_file():
-                _atomic_write_bytes(project / rel, src.read_bytes())
+            if path_for_io(src).is_file():
+                _atomic_write_bytes(project / rel, path_for_io(src).read_bytes())
         old_manifest = read_json(bdir / 'shared_project.json')
         write_json_out(project / SHARED_MANIFEST, old_manifest)
         validation = validate_project(project, write_report=True)
@@ -505,10 +507,10 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
     old_payload = copy.deepcopy(shared_manifest.get('shared_payload', {}))
     for rel in sorted(old_payload):
         src = project / rel
-        if src.is_file():
+        if path_for_io(src).is_file():
             dst = bdir / 'files' / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            shutil.copy2(extended_path(src), extended_path(dst))
     write_json_out(bdir / 'shared_project.json', shared_manifest)
     write_json_out(bdir / 'backup.json', {
         'schema_version': 1, 'backup_id': bid, 'operation': 'shared-upgrade',
@@ -521,7 +523,7 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
         for ch in changes:
             if ch['action'] == 'remove':
                 p = project / ch['path']
-                if p.is_file():
+                if path_for_io(p).is_file():
                     p.unlink()
         for rel, rec in sorted(payload_files.items()):
             p = project / rel
@@ -537,12 +539,12 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
             # rollback to backup
             for rel in sorted(set(desired_manifest) - set(old_payload)):
                 p = project / rel
-                if p.is_file():
+                if path_for_io(p).is_file():
                     p.unlink()
             for rel in sorted(old_payload):
                 src = bdir / 'files' / rel
-                if src.is_file():
-                    _atomic_write_bytes(project / rel, src.read_bytes())
+                if path_for_io(src).is_file():
+                    _atomic_write_bytes(project / rel, path_for_io(src).read_bytes())
             write_json_out(project / SHARED_MANIFEST, shared_manifest)
             rollback_validation = validate_project(project, write_report=True)
             return {
@@ -564,12 +566,12 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
         # restore old payload/manifest on unexpected exception
         for rel in sorted(set(payload_files) - set(old_payload)):
             p = project / rel
-            if p.is_file():
+            if path_for_io(p).is_file():
                 p.unlink()
         for rel in sorted(old_payload):
             src = bdir / 'files' / rel
-            if src.is_file():
-                _atomic_write_bytes(project / rel, src.read_bytes())
+            if path_for_io(src).is_file():
+                _atomic_write_bytes(project / rel, path_for_io(src).read_bytes())
         write_json_out(project / SHARED_MANIFEST, shared_manifest)
         raise
     return {

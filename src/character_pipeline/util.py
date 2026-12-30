@@ -417,7 +417,7 @@ def _is_replace_retryable(exc: BaseException) -> bool:
 
 
 def write_bytes_atomic(path: Path, data: bytes) -> None:
-    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    path = Path(path); path_for_io(path).parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
     try:
         with open(extended_path(tmp), 'wb') as fh:
@@ -442,7 +442,7 @@ def write_json(path: Path, value, *, sort_keys=True) -> None:
     write_bytes_atomic(path, text.encode("utf-8"))
 
 def write_text(path: Path, text: str) -> None:
-    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    path = Path(path); path_for_io(path).parent.mkdir(parents=True, exist_ok=True)
     write_text_path(path, text, encoding="utf-8")
 
 def stable_guid(seed: str, name: str) -> str:

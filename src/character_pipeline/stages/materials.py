@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, math, re, shutil, struct
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, run_command, stable_guid, assetstudio_env
+from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, run_command, stable_guid, assetstudio_env, path_for_io, remove_tree
 from ..config import configured_variants, is_hq_only
 from .. import shader_registry
 from .. import texture_binding_policy as TBP
@@ -384,7 +384,7 @@ def run(ctx) -> dict:
     logs = ctx.run_dir / 'logs' / STAGE_ID; logs.mkdir(parents=True, exist_ok=True)
     assets_root = cfg['unity']['assets_root']
     proposed = sd / 'proposed_unity'
-    if proposed.exists(): shutil.rmtree(proposed)
+    if proposed.exists(): remove_tree(proposed)
     dest_root = proposed / assets_root
     res = dest_root / 'Resources'
     shaders_dir = res / 'Shaders'; textures_dir = res / 'Textures'; mats_dir = res / 'Materials'
@@ -451,7 +451,7 @@ def run(ctx) -> dict:
     png_index = {}; exported_file_info = {}
     for bundle in cfg['materials']['texture_bundles']:
         outdir = sd / 'texture_exports' / bundle
-        if outdir.exists(): shutil.rmtree(outdir)
+        if outdir.exists(): remove_tree(outdir)
         outdir.mkdir(parents=True)
         bundle_path = ctx.stage_dir('01_discovery') / 'extracted/character' / f'{bundle}.unity3d'
         cmd = [asset, bundle_path, '-m', 'export', '-t', 'tex2d', '-o', outdir, '-g', 'none', '-f', 'assetName_pathID', '--log-level', 'info']
@@ -478,7 +478,7 @@ def run(ctx) -> dict:
             files = all_files
         file_records = []
         for p in files:
-            digest = sha256_file(p); size = p.stat().st_size
+            digest = sha256_file(p); size = path_for_io(p).stat().st_size
             exported_file_info[(bundle, p.name)] = {'sha256': digest, 'size': size}
             file_records.append({'name': p.name, 'sha256': digest, 'size': size})
         if not files: raise RuntimeError(f'no PNG textures exported for {bundle}')

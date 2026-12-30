@@ -140,7 +140,7 @@ class WindowsDefaultsTests(unittest.TestCase):
              mock.patch.object(util.os.path, 'isabs', return_value=True):
             self.assertEqual(util.extended_path(r'C:\foo\bar'), '\\\\?\\C:\\foo\\bar')
         with mock.patch.object(util, 'IS_WINDOWS', False):
-            self.assertEqual(util.extended_path(Path('/tmp/foo')), '/tmp/foo')
+            self.assertEqual(util.extended_path(Path('/tmp/foo')), os.fspath(Path('/tmp/foo')))
 
     def test_cleanup_tempdir_never_raises_on_cleanup_failure(self):
         obj = SimpleNamespace(name='/nonexistent/tempdir')
@@ -334,6 +334,9 @@ class WindowsSetupScriptTests(unittest.TestCase):
         self.assertIn('function Download-File', script)
         self.assertIn('curl.exe', script)
         self.assertIn('Downloaded file is missing or empty', script)
+        self.assertIn('function Expand-ZipArchive', script)
+        self.assertIn('tar.exe -xf', script)
+        self.assertNotIn('Expand-Archive', script)
         self.assertIn('-SkipBlenderChecksum', script)
         self.assertIn('Expand-AssetStudioArchive', script)
         self.assertIn('Expand-BlenderArchive', script)

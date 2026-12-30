@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, re, shutil, hashlib
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, stable_guid, resource_path, resource_text
+from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, stable_guid, resource_path, resource_text, path_for_io, remove_tree
 from ..config import configured_variants, is_hq_only, resolve_unity_template_project
 from ..unity_emit import (render_meta, native_meta, render_fbx_meta, render_prefab_yaml,
                            render_standalone_controller_cs, apply_cs_profile_tokens)
@@ -18,7 +18,7 @@ def run(ctx) -> dict:
     active_variants = configured_variants(cfg)
     logs = ctx.run_dir / 'logs' / STAGE_ID; logs.mkdir(parents=True, exist_ok=True)
     proj = ctx.run_dir / 'unity_project'
-    if proj.exists(): shutil.rmtree(proj)
+    if proj.exists(): remove_tree(proj)
     proj.mkdir(parents=True)
     template_proj = resolve_unity_template_project(cfg)
     # ProjectSettings / Packages from bundled template project (legacy M7 path aliased)
@@ -150,7 +150,7 @@ def run(ctx) -> dict:
     records = {}
     for p in sorted(assets_root.rglob('*')):
         if p.is_file() and p.name != 'PROVENANCE.json':
-            records[p.relative_to(proj).as_posix()] = {'size': p.stat().st_size, 'sha256': sha256_file(p)}
+            records[p.relative_to(proj).as_posix()] = {'size': path_for_io(p).stat().st_size, 'sha256': sha256_file(p)}
     prov['generated_assets'] = len(records); prov['generated_asset_hashes'] = records
     write_json(assets_root / 'PROVENANCE.json', prov)
     write_text(Path(str(assets_root / 'PROVENANCE.json') + '.meta'), render_meta('default', pguid(cfg["unity"]["assets_root"] + "/PROVENANCE.json")))

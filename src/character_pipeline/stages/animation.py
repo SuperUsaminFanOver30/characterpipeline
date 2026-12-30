@@ -2,7 +2,7 @@ from __future__ import annotations
 import hashlib, json, math, re, zlib
 from collections import Counter, defaultdict
 from pathlib import Path
-from ..util import ROOT, read_json, write_json, write_text, sha256_file
+from ..util import path_for_io, ROOT, read_json, write_json, write_text, sha256_file
 from ..anim_writer import make_editor_anim_yaml
 from ..unity_emit import render_meta
 from .. import source_geom as G, source_anim as A
@@ -39,7 +39,7 @@ def _author_anim(cfg, c, canon, outdir):
     mp = outdir / (name + '.anim.meta')
     mp.write_text(render_meta('native', g, main_object_file_id=7400000), encoding='utf-8')
     return {'name': name, 'file': str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p), 'meta_file': str(mp.relative_to(ROOT)) if mp.is_relative_to(ROOT) else str(mp), 'sha256': sha256_file(p),
-            'meta_sha256': sha256_file(mp), 'guid': g, 'size_bytes': p.stat().st_size, 'curve_count': curve_count,
+            'meta_sha256': sha256_file(mp), 'guid': g, 'size_bytes': path_for_io(p).stat().st_size, 'curve_count': curve_count,
             'target_count': len(targets), 'changed_target_count': va['changed_target_count'], 'rest_equivalent': va['rest_equivalent'],
             'source_definition_sha256': meta['definition_sha256'], 'static_roundtrip_passed': True}
 
@@ -242,7 +242,7 @@ def run(ctx) -> dict:
                 'total_curve_count': sum(r['curve_count'] for r in records), 'total_binding_count': sum(len(unique[n]['binding_records']) for n in unique),
                 'rest_equivalent_clip_count': sum(1 for r in records if r['rest_equivalent']),
                 'all_static_roundtrip_passed': True, 'clips': records,
-                'facial_pose_data': {'file': str(pp.relative_to(ROOT)) if pp.is_relative_to(ROOT) else str(pp), 'sha256': sha256_file(pp), 'size_bytes': pp.stat().st_size, 'guid': pg,
+                'facial_pose_data': {'file': str(pp.relative_to(ROOT)) if pp.is_relative_to(ROOT) else str(pp), 'sha256': sha256_file(pp), 'size_bytes': path_for_io(pp).stat().st_size, 'guid': pg,
                                      'meta_sha256': sha256_file(pm), 'clip_count': len(pose_clips), 'rest_transform_count': len(rest_map)}}
     write_json(sd / 'ANIMATION_INVENTORY.json', inv)
     write_json(sd / 'ANIMATION_MAPPING.json', mapping)

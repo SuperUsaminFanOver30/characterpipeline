@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, os, shutil
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, sha256_file, run_command, resource_path, assetstudio_env
+from ..util import resolve_config_path, ROOT, read_json, write_json, sha256_file, run_command, resource_path, assetstudio_env, path_for_io, remove_tree
 from ..config import configured_variants, is_hq_only
 
 STAGE_ID = "03_geometry"
@@ -26,14 +26,14 @@ def run(ctx) -> dict:
         for part in ('head', 'body'):
             stem = stems[f'{part}_{variant}']; bundle = ctx.stage_dir('01_discovery') / 'extracted/character' / f'{stem}.unity3d'
             outdir = sd / 'fbx_exports' / f'{part}_{variant}'
-            if outdir.exists(): shutil.rmtree(outdir)
+            if outdir.exists(): remove_tree(outdir)
             outdir.mkdir(parents=True)
             cmd = [asset, bundle, '-o', outdir, '-m', 'splitObjects', '--fbx-animation', 'skip', '--fbx-dump-materials', '-f', 'assetName_pathID', '--log-level', 'info']
             r = run_command(cmd, env=env_as, log_path=logs / f'split_{part}_{variant}.log')
             if r['exit_code'] != 0: raise RuntimeError(f'AssetStudio splitObjects failed for {part}_{variant}: exit {r["exit_code"]}')
             fbx = _find_single_fbx(outdir)
             splits[f'{part}_{variant}'] = {'bundle_stem': stem, 'fbx_path': fbx.relative_to(ROOT).as_posix() if fbx.is_relative_to(ROOT) else str(fbx),
-                                            'fbx_sha256': sha256_file(fbx), 'fbx_size': fbx.stat().st_size,
+                                            'fbx_sha256': sha256_file(fbx), 'fbx_size': path_for_io(fbx).stat().st_size,
                                             'output_dir': outdir.relative_to(ROOT).as_posix() if outdir.is_relative_to(ROOT) else str(outdir)}
     imports = {}; combines = {}; roundtrips = {}
     for variant in variants:

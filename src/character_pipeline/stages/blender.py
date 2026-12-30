@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, shutil
 from pathlib import Path
-from ..util import ROOT, read_json, write_json, run_command, resource_path, resolve_config_path
+from ..util import ROOT, read_json, write_json, run_command, resource_path, resolve_config_path, remove_tree
 from ..config import is_hq_only
 
 STAGE_ID = "06_blender"
@@ -34,7 +34,7 @@ def run(ctx) -> dict:
     input_blend = ROOT / geo['variants']['hq']['blend_path']
     out_blend = sd / 'prototype.blend'; out_report = sd / 'blender_validation.json'
     preview_dir = sd / 'previews'
-    if preview_dir.exists(): shutil.rmtree(preview_dir)
+    if preview_dir.exists(): remove_tree(preview_dir)
     config_snapshot = sd / 'config_snapshot.json'; write_json(config_snapshot, {k: v for k, v in cfg.items() if not k.startswith('_')})
     blender_exe = resolve_config_path(cfg['blender']['primary_executable'], config_path=cfg.get('_path'), legacy_root=ROOT)
     cmd = [str(blender_exe), '--background', '--factory-startup',

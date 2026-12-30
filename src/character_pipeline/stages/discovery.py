@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, shutil, tempfile
 from pathlib import Path
-from ..util import (ROOT, read_json, write_json, sha256_file, run_command, resolve_user_path,
+from ..util import (ROOT, read_json, write_json, sha256_file, run_command, resolve_user_path, path_for_io, remove_tree,
                     resolve_config_source_root, prepare_selected_source, source_ignored_files)
 from ..inspector_runtime import inspector_command, inspector_env
 from ..config import is_hq_only
@@ -16,10 +16,10 @@ def discover_source(source: Path):
     return {"source": str(source.relative_to(ROOT)) if source.is_relative_to(ROOT) else str(source),
             "bundle_count": len(files),
             "bundles": [{"bundle_file": p.name, "relative_path": str(p.relative_to(source)) if source.is_dir() else p.name,
-                         "size_bytes": p.stat().st_size, "sha256": sha256_file(p)} for p in files],
+                         "size_bytes": path_for_io(p).stat().st_size, "sha256": sha256_file(p)} for p in files],
             "ignored_files": ignored,
             "ignored_file_details": [{"relative_path": rel, "name": Path(rel).name,
-                                      "size_bytes": (source / rel).stat().st_size} for rel in ignored]}
+                                      "size_bytes": path_for_io(source / rel).stat().st_size} for rel in ignored]}
 
 def run(ctx) -> dict:
     cfg = ctx.cfg; sd = ctx.stage_dir(STAGE_ID); sd.mkdir(parents=True, exist_ok=True)
@@ -114,7 +114,7 @@ def run(ctx) -> dict:
                 if r1['exit_code'] != 0: raise RuntimeError(f"bundle inspector inspect failed for {key}: exit {r1['exit_code']}")
                 if outdir.exists():
                     # fresh stage dir expected; remove only stage-local prior extraction if resume rerun
-                    shutil.rmtree(outdir)
+                    remove_tree(outdir)
                 r2 = run_command(inspector_command('extract', input_root, '--recursive', '--output', outdir, '--json', ext_json), env=env, log_path=logs / f'extract_{key}.log')
                 if r2['exit_code'] != 0: raise RuntimeError(f"bundle inspector extract failed for {key}: exit {r2['exit_code']}")
             ir = read_json(insp_json); er = read_json(ext_json)
@@ -157,7 +157,7 @@ def run(ctx) -> dict:
         for p in sorted(root.glob('*.unity3d')):
             if group == 'shaders' or p.name in cfg['source']['expected_bundles']:
                 bundles.append({'group': group, 'bundle_file': p.name, 'role': cfg['source']['bundle_roles'].get(p.name, 'shared_shader_library_dependency'),
-                                'size_bytes': p.stat().st_size, 'sha256': sha256_file(p)})
+                                'size_bytes': path_for_io(p).stat().st_size, 'sha256': sha256_file(p)})
     result['bundles'] = sorted(bundles, key=lambda x: (x['group'], x['bundle_file']))
     if is_hq_only(cfg):
         result['variant_profile_label'] = 'HQ_ONLY'

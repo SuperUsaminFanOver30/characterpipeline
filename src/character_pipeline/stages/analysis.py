@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, run_command, sha256_file, extract_warning_lines, assetstudio_env
+from ..util import resolve_config_path, ROOT, read_json, write_json, run_command, sha256_file, extract_warning_lines, assetstudio_env, path_for_io
 from ..asset_classifier import classify_dump
 from ..config import is_hq_only
 from ..runner import WORK_PROFILE_CANDIDATE_ASSETS
@@ -30,7 +30,7 @@ def run(ctx) -> dict:
                 r = {'exit_code': 0, 'stdout': '', 'stderr': ''}
             else:
                 if outdir.exists():
-                    import shutil; shutil.rmtree(outdir)
+                    from ..util import remove_tree; remove_tree(outdir)
                 outdir.mkdir(parents=True)
                 cmd = [asset, bundle, '-m', 'jsonDump', '--load-all', '-g', 'container', '-f', 'assetName_pathID', '-o', outdir]
                 r = run_command(cmd, env=env, log_path=logs / f"dump_{group}_{stem}.log")
@@ -42,7 +42,7 @@ def run(ctx) -> dict:
             counts = {}; names = {'Material': [], 'Texture2D': [], 'AnimationClip': [], 'Shader': [], 'SkinnedMeshRenderer': [], 'Mesh': []}
             warnings = [] if seeded_snapshot else extract_warning_lines(r)
             dep_value = None
-            file_bytes = sum(p.stat().st_size for p in files)
+            file_bytes = sum(path_for_io(p).stat().st_size for p in files)
             for p in files:
                 try:
                     d = read_json(p)

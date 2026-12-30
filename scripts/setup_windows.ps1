@@ -39,6 +39,17 @@ $AssetStudioDir = Join-Path $ToolsDir 'AssetStudioModCli'
 $Version = 'v0.20.0'
 $AssetStudioUrl = "https://github.com/aelurum/AssetStudioMod/releases/download/$Version/AssetStudioModCLI_net10_portable.zip"
 
+function Expand-ZipArchive {
+    param([string]$ZipPath, [string]$Destination)
+    if (Get-Command tar.exe -ErrorAction SilentlyContinue) {
+        & tar.exe -xf $ZipPath -C $Destination
+        if ($LASTEXITCODE -ne 0) { throw "Archive extraction failed with tar.exe: $ZipPath (exit $LASTEXITCODE)" }
+        return
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($ZipPath, $Destination)
+}
+
 function Download-File {
     param([string]$Url, [string]$OutFile)
     $Parent = Split-Path -Parent $OutFile
@@ -64,7 +75,7 @@ function Expand-AssetStudioArchive {
     $TempDest = Join-Path (Split-Path -Parent $Destination) (".assetstudio_extract_" + [guid]::NewGuid().ToString('N'))
     try {
         New-Item -ItemType Directory -Force -Path $TempDest | Out-Null
-        Expand-Archive -Path $ZipPath -DestinationPath $TempDest -Force
+        Expand-ZipArchive -ZipPath $ZipPath -Destination $TempDest
         $FoundExe = Join-Path $TempDest 'AssetStudioModCLI.exe'
         if (-not (Test-Path $FoundExe)) {
             $Nested = Get-ChildItem -Path $TempDest -Filter 'AssetStudioModCLI.exe' -Recurse -File -ErrorAction SilentlyContinue |
@@ -119,7 +130,7 @@ function Expand-BlenderArchive {
     $TempDest = Join-Path (Split-Path -Parent $Destination) (".blender_extract_" + [guid]::NewGuid().ToString('N'))
     try {
         New-Item -ItemType Directory -Force -Path $TempDest | Out-Null
-        Expand-Archive -Path $ZipPath -DestinationPath $TempDest -Force
+        Expand-ZipArchive -ZipPath $ZipPath -Destination $TempDest
         $ExpectedExe = Join-Path $TempDest 'blender.exe'
         if (-not (Test-Path $ExpectedExe)) {
             $Nested = Get-ChildItem -Path $TempDest -Filter 'blender.exe' -Recurse -File -ErrorAction SilentlyContinue |

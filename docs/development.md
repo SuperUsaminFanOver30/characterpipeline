@@ -63,7 +63,7 @@ Tests include invalid config/duplicate mapping/resume-mismatch/batch-failure beh
 - The bash wrapper `character_pipeline` is POSIX-only; Windows uses the installed console script `character_pipeline.exe` or `python -m character_pipeline`.
 - Windows long-path handling (`LongPathsEnabled=0`): file reads/writes, JSON parsing, cache inventory/deletion and temp cleanup normalize paths through the `\\?\` extended-length prefix helper in `util.py`; `init_config` cleanup is best-effort and never masks the original exception. Very deep AssetStudio dump trees may still exceed legacy limits in third-party tools; a short workspace root (for example `C:\cpws`) remains a safe workaround.
 - `validate_workspace.py` ignores `init-config`'s default `draft.json` and `*.report.json` artifacts under `configs/`; only approved/ready configs affect exit status.
-- `scripts/setup_windows.ps1` silences PowerShell progress, verifies pinned SHA-256 checksums (use `-SkipBlenderChecksum` to opt out for a custom Blender zip), extracts tools to a temp directory before swapping, repairs incomplete AssetStudio folders, and checks `venv`/`pip` exit codes.
+- `scripts/setup_windows.ps1` silences PowerShell progress, verifies pinned SHA-256 checksums (use `-SkipBlenderChecksum` to opt out for a custom Blender zip), extracts tools to a temp directory before swapping (preferring `tar.exe -xf` with a .NET ZipFile fallback instead of PowerShell 5.1 `Expand-Archive`), repairs incomplete AssetStudio folders, and checks `venv`/`pip` exit codes.
 
 ## History map
 
