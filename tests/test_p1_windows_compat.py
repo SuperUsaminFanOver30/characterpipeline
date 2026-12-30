@@ -18,7 +18,7 @@ sys.path.insert(0, str(PIPELINE / 'src'))
 
 from character_pipeline import cli, config, doctor, util
 from character_pipeline.errors import ConfigValidationError
-from character_pipeline.util import resource_text
+from character_pipeline.util import resource_text, templates_root
 
 
 class WindowsDefaultsTests(unittest.TestCase):
@@ -96,6 +96,38 @@ class WindowsDefaultsTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfigValidationError, 'valid keys') as ctx:
                 config.load_defaults(unknown)
             self.assertIn('tools', str(ctx.exception))
+
+    def test_default_shader_root_self_references_packaged_templates_when_repo_shaders_missing(self):
+        with tempfile.TemporaryDirectory(prefix='p1_shader_selfref_') as td:
+            resolved = util.resolve_config_path('shaders', legacy_root=Path(td))
+            self.assertEqual(resolved.resolve(), (templates_root() / 'shaders').resolve())
+            self.assertTrue((resolved / 'shader_registry.json').is_file())
+            # An explicit existing repo shaders directory still wins.
+            (Path(td) / 'shaders').mkdir()
+            resolved_existing = util.resolve_config_path('shaders', legacy_root=Path(td))
+            self.assertEqual(resolved_existing, (Path(td) / 'shaders').resolve())
+
+    def test_doctor_accepts_packaged_template_shader_root_without_local_bundles(self):
+        with tempfile.TemporaryDirectory(prefix='p1_doc_selfref_') as td:
+            td = Path(td)
+            defaults = {
+                'source': {'shared_shader_root': 'shaders'},
+                'tools': {'assetstudio_executable': 'as', 'dotnet_root': 'dotnet', 'fbx_zlib_preload': ''},
+                'blender': {'primary_executable': 'blender'},
+            }
+            good = {'ok': True, 'detail': 'ok', 'skipped': False}
+            with mock.patch.object(doctor, 'load_defaults', return_value=defaults), \
+                 mock.patch.object(doctor, 'defaults_override_path', return_value=None), \
+                 mock.patch.object(doctor, 'ROOT', td), \
+                 mock.patch.object(doctor, 'templates_root', return_value=templates_root()), \
+                 mock.patch.object(doctor, '_check_templates', return_value=dict(good)), \
+                 mock.patch.object(doctor, '_check_tool', return_value=dict(good)), \
+                 mock.patch.object(doctor, '_check_dotnet', return_value={'ok': True, 'detail': 'ok', 'root': str(td)}):
+                report = doctor.run_doctor()
+            shared = next(c for c in report['checks'] if c['name'] == 'shared_shader_root')
+            self.assertTrue(shared['ok'])
+            self.assertIn('packaged shader templates', shared['detail'])
+            self.assertTrue(report['ok'])
 
     def test_resolve_config_path_selects_exe_suffix_on_windows(self):
         with tempfile.TemporaryDirectory(prefix='p11_exe_') as td:
@@ -285,7 +317,10 @@ class WindowsSetupScriptTests(unittest.TestCase):
         standalone = json.loads((PIPELINE / 'examples/windows/defaults.standalone.windows.json').read_text())
         self.assertEqual(standalone['tools']['assetstudio_executable'],
                          '../../tools/AssetStudioModCli/AssetStudioModCLI.exe')
-        self.assertEqual(standalone['source']['shared_shader_root'], '../../shaders')
+        # shared_shader_root is intentionally omitted so the packaged default 'shaders'
+        # self-references <repo>/shaders when present or packaged templates/shaders.
+        self.assertNotIn('source', standalone)
+        self.assertNotIn('source', json.loads((PIPELINE / 'examples/windows/defaults.windows.json').read_text()))
 
 
 class WindowsSubprocessHelperTests(unittest.TestCase):

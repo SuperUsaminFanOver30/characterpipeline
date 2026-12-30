@@ -204,6 +204,14 @@ def resolve_config_path(path_value, *, config_path=None, base_dir=None,
         candidates.append(packaged)
         if packaged.exists():
             return packaged
+    # Self-contained fallback: the default shared shader root ('shaders') may not
+    # exist in a standalone/local checkout without game data. Reference the packaged
+    # shader template directory rather than failing on a missing config-provided path.
+    if p.as_posix() in ('shaders', './shaders'):
+        packaged_templates = resource_path('templates', 'shaders')
+        candidates.append(packaged_templates)
+        if packaged_templates.is_dir():
+            return packaged_templates
     # Bare executable names may be supplied by the user's PATH (for example a
     # relative/override 'blender' or 'AssetStudioModCLI' config value).
     if len(p.parts) == 1:

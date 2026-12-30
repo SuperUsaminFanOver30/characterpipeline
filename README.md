@@ -102,7 +102,7 @@ $cp = '.\.venv\Scripts\character_pipeline.exe'
 
 On POSIX standalone checkouts use `PYTHONPATH=src python3 -m character_pipeline ...` instead of `PYTHONPATH=tools/character_pipeline/src`.
 
-`tools.dotnet_root` is the directory containing `dotnet.exe` (usually `C:/Program Files/dotnet`), not the AssetStudio folder. For a repo-layout checkout, pass the relative example override:
+`tools.dotnet_root` is the directory containing `dotnet.exe` (usually `C:/Program Files/dotnet`), not the AssetStudio folder. If `shared_shader_root` is the default `shaders` and no `<repo>/shaders` exists, it self-references the packaged `templates/shaders` directory (no separate shader config data needed for `plan`/`doctor`; real pipeline stages still need shared-shader `.unity3d` bundles). For a repo-layout checkout, pass the relative example override:
 
 ```powershell
 $cp = '.\.venv\Scripts\character_pipeline.exe'

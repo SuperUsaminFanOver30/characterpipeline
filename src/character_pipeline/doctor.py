@@ -108,7 +108,8 @@ def _check_tool(configured: str, cfg: dict, *, run_version: bool = False,
     return result
 
 
-def _check_source_root(value, cfg: dict, label: str) -> dict:
+def _check_source_root(value, cfg: dict, label: str, *,
+                       allow_packaged_templates: bool = False) -> dict:
     resolved = resolve_config_path(value, config_path=cfg.get('_path'), legacy_root=ROOT)
     result = {'configured': value, 'root': str(resolved), 'exists': resolved.is_dir(),
               'bundle_count': 0, 'ok': False}
@@ -117,10 +118,21 @@ def _check_source_root(value, cfg: dict, label: str) -> dict:
         return result
     bundles = sorted(p.name for p in resolved.rglob('*.unity3d'))
     result['bundle_count'] = len(bundles)
-    result['ok'] = bool(bundles)
+    is_packaged_templates = False
+    if allow_packaged_templates:
+        try:
+            is_packaged_templates = resolved.resolve() == (templates_root() / 'shaders').resolve()
+        except OSError:
+            is_packaged_templates = False
+    result['ok'] = bool(bundles) or is_packaged_templates
     result['detail'] = f'{resolved} ({len(bundles)} .unity3d bundles)'
     if not bundles:
-        result['detail'] = f'no .unity3d bundles found under {resolved}'
+        if is_packaged_templates:
+            result['detail'] = (f'{resolved} (packaged shader templates; self-contained reference, '
+                                'no shared .unity3d shader bundles present)')
+            result['template_only'] = True
+        else:
+            result['detail'] = f'no .unity3d bundles found under {resolved}'
     return result
 
 
@@ -194,7 +206,7 @@ def run_doctor(*, config_path=None, source=None) -> dict:
         return report
 
     source_cfg = effective.get('source') or {}
-    shared = _check_source_root(source_cfg.get('shared_shader_root', 'shaders'), effective, 'shared_shader_root')
+    shared = _check_source_root(source_cfg.get('shared_shader_root', 'shaders'), effective, 'shared_shader_root', allow_packaged_templates=True)
     if not shared.get('ok'):
         shared['hint'] = (f'Place shared shader .unity3d bundles under {shared.get("root")} '
                           'or set source.shared_shader_root in a defaults override '

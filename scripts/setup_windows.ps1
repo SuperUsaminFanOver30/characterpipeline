@@ -156,17 +156,18 @@ if (-not $SkipDefaults) {
     } else {
         New-Item -ItemType Directory -Force -Path $DefaultsDir | Out-Null
         $Blender = $BlenderPath
-        $Defaults = [ordered]@{
-            source = [ordered]@{ shared_shader_root = (Join-Path $RepoRoot 'shaders') }
-            tools = [ordered]@{
-                python = 'python'
-                assetstudio_executable = (Join-Path $AssetStudioDir 'AssetStudioModCLI.exe')
-                dotnet_root = $DotnetRoot
-            }
-            blender = [ordered]@{
-                primary_executable = $Blender
-                secondary_executable = $Blender
-            }
+        $Defaults = [ordered]@{}
+        if (Test-Path $ShaderDir) {
+            $Defaults['source'] = [ordered]@{ shared_shader_root = $ShaderDir }
+        }
+        $Defaults['tools'] = [ordered]@{
+            python = 'python'
+            assetstudio_executable = (Join-Path $AssetStudioDir 'AssetStudioModCLI.exe')
+            dotnet_root = $DotnetRoot
+        }
+        $Defaults['blender'] = [ordered]@{
+            primary_executable = $Blender
+            secondary_executable = $Blender
         }
         $Json = $Defaults | ConvertTo-Json -Depth 5
         [System.IO.File]::WriteAllText($DefaultsPath, $Json, (New-Object System.Text.UTF8Encoding($false)))

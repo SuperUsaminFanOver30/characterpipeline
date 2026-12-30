@@ -1,7 +1,4 @@
 {
-  "source": {
-    "shared_shader_root": "../../shaders"
-  },
   "tools": {
     "python": "python",
     "assetstudio_executable": "../../tools/AssetStudioModCli/AssetStudioModCLI.exe",
