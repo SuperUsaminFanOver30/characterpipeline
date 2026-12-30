@@ -21,7 +21,7 @@ Built-in defaults are loaded from the package resource and can be overridden wit
 }
 ```
 
-Config `source.source_root` and `source.shared_shader_root` may be absolute, relative to the config file's directory, or legacy repository-root relative; when `source.shared_shader_root` is left at the default `shaders` and no `<repo>/shaders` directory exists, it self-resolves to the packaged `character_pipeline/resources/templates/shaders` directory (plan/doctor can validate this self-contained template root without local config data, though full pipeline stages still require actual shared-shader `.unity3d` bundles when present); `validate_config`, `discovery`, `init-config`, `add` and work-cache checks use the same resolution instead of assuming a fixed `tools/character_pipeline` location.
+Config `source.source_root` and `source.shared_shader_root` may be absolute, relative to the config file's directory, or legacy repository-root relative; when `source.shared_shader_root` is left at the default `shaders` and no `<repo>/shaders` directory exists, it self-resolves to the packaged `character_pipeline/resources/templates/shaders` directory (generated drafts record this stable marker as `templates/shaders` so they remain cwd/install independent) (plan/doctor can validate this self-contained template root without local config data, though full pipeline stages still require actual shared-shader `.unity3d` bundles when present); `validate_config`, `discovery`, `init-config`, `add` and work-cache checks use the same resolution instead of assuming a fixed `tools/character_pipeline` location.
 
 ## Windows defaults and tool resolution
 

@@ -19,12 +19,22 @@ from .source_profiles import (_assert_no_ignored_dependency, _bundle_role, _pars
                               _validate_ignored_body_variant_bundles,
                               _validate_ignored_texture_bundles,
                               _validate_roles_against_content, plan_source_bundle_set)
-from .util import ROOT, resolve_config_path, source_ignored_files
+from .util import ROOT, resolve_config_path, resource_path, source_ignored_files
 from . import shader_registry
 from . import source_anim as A
 from . import source_geom as G
 from . import clip_naming
 from . import texture_binding_policy as TBP
+
+def _shared_shader_root_value(shared_shader_dir: Path) -> str:
+    """Use a stable package-relative marker for packaged templates; otherwise repo-relative/absolute."""
+    try:
+        if Path(shared_shader_dir).resolve() == resource_path('templates', 'shaders').resolve():
+            return 'templates/shaders'
+    except OSError:
+        pass
+    return _rel(shared_shader_dir)
+
 
 def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_root: Path,
                             shared_shader_dir: Path, shared_shader_count: int,
@@ -138,8 +148,8 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
     shared_count = int(shared_shader_count)
     if shared_count < 0:
         _fail(f'invalid shared shader bundle count {shared_count} for {_rel(shared_shader_dir)}')
-    prov.add_source('shared_shader_root', extra={'path': _rel(shared_shader_dir), 'bundle_count': shared_count})
-    prov.record('/source/shared_shader_root', _rel(shared_shader_dir), 'human_choice',
+    prov.add_source('shared_shader_root', extra={'path': _shared_shader_root_value(shared_shader_dir), 'bundle_count': shared_count})
+    prov.record('/source/shared_shader_root', _shared_shader_root_value(shared_shader_dir), 'human_choice',
                 method='CLI --shared-shader-root/default convention', sources=['shared_shader_root'], requires_review=True)
     prov.record('/source/expected_shared_shader_bundles', shared_count, 'source',
                 method='count of .unity3d bundles in shared shader root', sources=['shared_shader_root'])
@@ -1040,12 +1050,12 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
                 _fail('forbidden_tokens entries must be non-empty strings')
             cleaned_tokens.append(token.strip())
         forbidden_tokens = list(dict.fromkeys(cleaned_tokens))
-        if not forbidden_tokens:
-            _fail('forbidden_tokens override must contain at least one token')
         forbidden_origins = {token: ['cli_forbidden_token'] for token in forbidden_tokens}
         forbidden_placeholder_used = False
         forbidden_origin = 'cli_forbidden_token'
-        forbidden_rule = 'explicit human-reviewed forbidden tokens supplied on the command line'
+        forbidden_rule = ('explicit human-reviewed forbidden tokens supplied on the command line'
+                          if forbidden_tokens else
+                          'explicit human-reviewed empty forbidden-token list supplied on the command line')
     else:
         forbidden_tokens, forbidden_origins = derive_forbidden_tokens_for_target({
             'name': character_name, 'slug': character_slug, 'character_id': char_id})
@@ -1074,7 +1084,7 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
     # Canonical minimal draft: derived names/paths/classes/counts/aliases are omitted.
     source_draft = {
         'source_root': _rel(source_abs),
-        'shared_shader_root': _rel(shared_shader_dir),
+        'shared_shader_root': _shared_shader_root_value(shared_shader_dir),
         'expected_shared_shader_bundles': shared_count,
         'bundle_roles': bundle_roles,
         'variants': variants_cfg,
@@ -1236,7 +1246,7 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
             'ignored_bundles': report_ignored,
             'ignored_files': list(ignored_files),
             'ignored_files_note': 'Source scanning reads only .unity3d bundles; these non-bundle files are listed and never passed to extraction.',
-            'shared_shader_root': _rel(shared_shader_dir),
+            'shared_shader_root': _shared_shader_root_value(shared_shader_dir),
             'shared_shader_bundle_count': shared_count,
             'dump_work_dir_note': work_dir_note or 'transient temporary work directory',
             'dump_evidence_note': 'All source-derived values come from fresh AssetStudio jsonDump output of extracted imported source bundles; optional recognized particle/stage bundles are listed as ignored and not imported. dump_json_rel_path entries are relative to each bundle dump directory.',

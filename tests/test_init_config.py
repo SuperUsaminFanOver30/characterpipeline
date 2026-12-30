@@ -343,6 +343,28 @@ class InitConfigDerivationTests(unittest.TestCase):
                 shared_shader_dir=empty_shared)
             self.assertEqual(ver['status'], 'PASSED')
 
+    def test_packaged_shared_shader_root_uses_stable_templates_marker(self):
+        packaged = config_mod.resource_path('templates', 'shaders')
+        draft, report = derive_draft_from_dumps(
+            source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+            shared_shader_dir=packaged, shared_shader_count=0,
+            bundle_hashes=self.hashes)
+        self.assertEqual(draft['source']['shared_shader_root'], 'templates/shaders')
+        self.assertEqual(report['effective_config']['source']['shared_shader_root'], 'templates/shaders')
+        self.assertEqual(report['source']['shared_shader_root'], 'templates/shaders')
+
+    def test_empty_forbidden_tokens_override_is_explicit_and_valid(self):
+        draft, report = derive_draft_from_dumps(
+            source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,
+            shared_shader_dir=self.shared, shared_shader_count=0,
+            bundle_hashes=self.hashes, forbidden_tokens=[])
+        self.assertEqual(draft['validation']['forbidden_tokens'], [])
+        self.assertEqual(report['effective_config']['validation']['forbidden_tokens'], [])
+        self.assertEqual(report['forbidden_tokens_review']['tokens'], [])
+        self.assertFalse(report['forbidden_tokens_review']['placeholder_used'])
+        self.assertFalse(find_unresolved_human_review(report['effective_config']))
+        config_mod.validate_config(report['effective_config'])
+
     def test_forbidden_tokens_override_clears_placeholder_and_marks_origin(self):
         draft, report = derive_draft_from_dumps(
             source_abs=self.source, extracted_root=self.extracted, dumps_root=self.dumps,

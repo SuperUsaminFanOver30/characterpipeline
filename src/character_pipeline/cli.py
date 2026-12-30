@@ -153,7 +153,7 @@ def cmd_init_config(args):
                              variant_profile=getattr(args, 'variant_profile', 'standard'),
                              workspace=getattr(args, 'workspace', None),
                              run_id=getattr(args, 'run_id', 'init_config'),
-                             forbidden_tokens=list(getattr(args, 'forbidden_token', None) or []) or None)
+                             forbidden_tokens=_forbidden_token_args(args))
     except Exception as exc:
         return _report_failure('init-config', exc)
     payload = {'status': report.get('status'), 'output_config': report.get('output_config'),
@@ -241,7 +241,7 @@ def cmd_add(args):
             work_dir=_user_path(args.work_dir), config_out=_user_path(args.config_out),
             report_out=_user_path(args.report_out),
             workspace=args.workspace, run_id=getattr(args, 'run_id', None),
-            forbidden_tokens=list(getattr(args, 'forbidden_token', None) or []) or None,
+            forbidden_tokens=_forbidden_token_args(args),
         )
     except Exception as exc:
         return _report_failure('add', exc)
@@ -304,7 +304,7 @@ def cmd_add_batch(args):
                 allow_urp_hdrp=args.allow_urp_hdrp,
                 approve_shader_upgrade=args.approve_shared_shader_upgrade,
                 workspace=args.workspace, run_id=getattr(args, 'run_id', None),
-                forbidden_tokens=list(getattr(args, 'forbidden_token', None) or []) or None,
+                forbidden_tokens=_forbidden_token_args(args),
             )
             results.append(_add_batch_entry(source_path, rep))
         except M15Error as exc:
@@ -377,19 +377,29 @@ def cmd_doctor(args):
 
 
 def _add_workspace_option(sp):
-    sp.add_argument('--workspace', help=WORKSPACE_HELP)
+    sp.add_argument('--workspace', default=argparse.SUPPRESS, help=WORKSPACE_HELP)
+
+
+def _forbidden_token_args(args):
+    values = list(getattr(args, 'forbidden_token', None) or [])
+    if getattr(args, 'no_forbidden_tokens', False):
+        if values:
+            raise CliUsageError('use either --forbidden-token or --no-forbidden-tokens, not both')
+        return []
+    return values or None
 
 
 def build_parser():
     p = argparse.ArgumentParser(
         prog='character_pipeline', description='M8 Character Integration Automation CLI',
         epilog='Exit codes: 0 success, 1 pipeline/validation failure, 2 CLI/config/usage error. '
-               'Global options --defaults PATH and --json-errors may appear before or after the subcommand.')
+               'Global options --defaults PATH, --json-errors and --workspace PATH may appear before or after the subcommand.')
     p.add_argument('--version', action='version', version='character_pipeline 1.0.0')
     p.add_argument('--defaults', metavar='PATH',
                    help='partial defaults override JSON (deep-merged over packaged defaults; relative paths resolve against this file)')
     p.add_argument('--json-errors', action='store_true',
                    help='on failure print one JSON error object to stdout and keep stderr quiet')
+    p.add_argument('--workspace', metavar='PATH', help=WORKSPACE_HELP)
     sub = p.add_subparsers(dest='command', required=True)
     sp = sub.add_parser('discover', help='discover source bundles and print inventory (read-only)')
     sp.add_argument('source'); sp.set_defaults(func=cmd_discover)
@@ -425,6 +435,8 @@ def build_parser():
                     help='source variant template profile: standard (Base+HQ 11-bundle template) or explicit hq-only (9-bundle HQ-only package; no Base coverage)')
     sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
                     help='explicit human-reviewed forbidden token to use instead of derived/placeholder list (repeatable)')
+    sp.add_argument('--no-forbidden-tokens', action='store_true',
+                    help='explicitly approve an empty forbidden-token list')
     sp.set_defaults(func=cmd_init_config)
     # M14 shared Unity project commands
     sp = sub.add_parser('add', help='one-step add a costume: detect profile, draft config, confirm, sync or export')
@@ -445,6 +457,8 @@ def build_parser():
                     help='approve upgrading differing shared export shader files and validating all exported costumes')
     sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
                     help='explicit human-reviewed forbidden token for generated config (repeatable; resolves placeholder on single-costume workspaces)')
+    sp.add_argument('--no-forbidden-tokens', action='store_true',
+                    help='explicitly approve an empty forbidden-token list for generated config')
     sp.add_argument('--work-dir', help='isolated per-costume work directory (outside target project)')
     sp.add_argument('--config-out', help='approved config path (default: outside target project)')
     sp.add_argument('--report-out', help='optional JSON report output path outside target project')
@@ -470,6 +484,8 @@ def build_parser():
                     help='approve upgrading differing shared export shader files and validating all exported costumes')
     sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
                     help='explicit human-reviewed forbidden token for generated configs (repeatable)')
+    sp.add_argument('--no-forbidden-tokens', action='store_true',
+                    help='explicitly approve an empty forbidden-token list for generated configs')
     sp.set_defaults(func=cmd_add_batch)
     sp = sub.add_parser('shared-init', help='initialize one shared Unity project for multiple costumes')
     sp.add_argument('--project')
@@ -531,6 +547,9 @@ def build_parser():
                            help='partial defaults override JSON (same as global --defaults)')
         child.add_argument('--json-errors', action='store_true', default=argparse.SUPPRESS,
                            help='on failure print one JSON error object to stdout and keep stderr quiet')
+        child_opts = {opt for action in child._actions for opt in action.option_strings}
+        if '--workspace' not in child_opts:
+            child.add_argument('--workspace', default=argparse.SUPPRESS, help=WORKSPACE_HELP)
     return p
 
 def main(argv=None):

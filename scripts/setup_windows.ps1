@@ -39,6 +39,23 @@ $AssetStudioDir = Join-Path $ToolsDir 'AssetStudioModCli'
 $Version = 'v0.20.0'
 $AssetStudioUrl = "https://github.com/aelurum/AssetStudioMod/releases/download/$Version/AssetStudioModCLI_net10_portable.zip"
 
+function Download-File {
+    param([string]$Url, [string]$OutFile)
+    $Parent = Split-Path -Parent $OutFile
+    if ($Parent -and -not (Test-Path $Parent)) { New-Item -ItemType Directory -Force -Path $Parent | Out-Null }
+    if (Test-Path $OutFile) { Remove-Item -Force $OutFile }
+    Write-Host "Downloading $Url"
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -L --fail --retry 3 --retry-delay 2 --connect-timeout 30 -o $OutFile $Url
+        if ($LASTEXITCODE -ne 0) { throw "Download failed: $Url (curl exit $LASTEXITCODE)" }
+    } else {
+        Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+    }
+    if (-not (Test-Path $OutFile) -or (Get-Item $OutFile).Length -eq 0) {
+        throw "Downloaded file is missing or empty: $OutFile"
+    }
+}
+
 Write-Host "character_pipeline Windows setup"
 Write-Host "  repo root: $RepoRoot"
 
@@ -78,8 +95,7 @@ if (-not $SkipAssetStudio) {
             Write-Host "Repairing incomplete AssetStudioModCli directory (missing AssetStudioModCLI.exe): $AssetStudioDir"
         }
         $TmpZip = Join-Path $env:TEMP "AssetStudioModCLI_net10_portable_$Version.zip"
-        Write-Host "Downloading $AssetStudioUrl"
-        Invoke-WebRequest -Uri $AssetStudioUrl -OutFile $TmpZip
+        Download-File -Url $AssetStudioUrl -OutFile $TmpZip
         $ActualAs = (Get-FileHash -Algorithm SHA256 -Path $TmpZip).Hash.ToLowerInvariant()
         if ($ExpectedAssetStudioSha256 -and $ActualAs -ne $ExpectedAssetStudioSha256.ToLowerInvariant()) {
             throw "AssetStudioModCLI SHA-256 mismatch: expected $ExpectedAssetStudioSha256, got $ActualAs"
@@ -139,8 +155,7 @@ if (-not $SkipBlender -and -not $BlenderExe) {
             Write-Host "Keeping existing Blender at $BlenderExePath (use -Force to replace)."
         } else {
             $BlenderZip = Join-Path $env:TEMP "blender-5.3.1-windows-x64.zip"
-            Write-Host "Downloading $BlenderUrl"
-            Invoke-WebRequest -Uri $BlenderUrl -OutFile $BlenderZip
+            Download-File -Url $BlenderUrl -OutFile $BlenderZip
             $DownloadedBlender = $true
         }
     }

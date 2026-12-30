@@ -105,7 +105,7 @@ def configured_variants(cfg: dict) -> list[str]:
             return filtered
     return variants
 
-ALLOW_EMPTY = {'shader_keywords', 'texture_name', 'shader_names_embedded_extra', 'rest_equivalent_clips_expected', 'fbx_zlib_preload'}
+ALLOW_EMPTY = {'shader_keywords', 'texture_name', 'shader_names_embedded_extra', 'rest_equivalent_clips_expected', 'fbx_zlib_preload', 'forbidden_tokens'}
 
 def _check_obj(obj, required, allowed, where):
     if not isinstance(obj, dict): _fail(f"{where}: expected object")

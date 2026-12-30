@@ -122,6 +122,13 @@ class ExceptionExitCodeTests(unittest.TestCase):
                     rc = cli.main(argv)
                 self.assertEqual(rc, 2)
                 self.assertIn('config not found', err.getvalue())
+            parser = cli.build_parser()
+            for argv in (['--workspace', str(td / 'ws'), 'init-config', '--source', 'x'],
+                         ['init-config', '--source', 'x', '--workspace', str(td / 'ws')],
+                         ['plan', '--workspace', str(td / 'ws'), '--config', 'x'],
+                         ['discover', 'x', '--workspace', str(td / 'ws')]):
+                args = parser.parse_args(argv)
+                self.assertEqual(args.workspace, str(td / 'ws'), argv)
 
     def test_forbidden_token_option_is_available_on_config_generating_commands(self):
         parser = cli.build_parser()
