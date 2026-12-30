@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, os, shutil
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, sha256_file, run_command, resource_path
+from ..util import resolve_config_path, ROOT, read_json, write_json, sha256_file, run_command, resource_path, assetstudio_env
 from ..config import configured_variants, is_hq_only
 
 STAGE_ID = "03_geometry"
@@ -16,7 +16,7 @@ def run(ctx) -> dict:
     cfg = ctx.cfg; sd = ctx.stage_dir(STAGE_ID); sd.mkdir(parents=True, exist_ok=True)
     logs = ctx.run_dir / 'logs' / STAGE_ID; logs.mkdir(parents=True, exist_ok=True)
     asset = resolve_config_path(cfg['tools']['assetstudio_executable'], config_path=cfg.get('_path'), legacy_root=ROOT); blender = resolve_config_path(cfg['blender']['primary_executable'], config_path=cfg.get('_path'), legacy_root=ROOT)
-    env_as = {'DOTNET_ROOT': str(resolve_config_path(cfg['tools']['dotnet_root'], config_path=cfg.get('_path'), legacy_root=ROOT)), 'LD_PRELOAD': str(resolve_config_path(cfg['tools']['fbx_zlib_preload'], config_path=cfg.get('_path'), legacy_root=ROOT))}
+    env_as = assetstudio_env(cfg)
     buckets = {}
     splits = {}
     stems = cfg['geometry']['bundle_stems']

@@ -7,11 +7,12 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
 ABE_CFG = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
 ABE_RUN = FIXTURES / 'runs/m08_abe'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline.config import load_config
 from character_pipeline.stages import validation as V
@@ -82,10 +83,11 @@ class ForbiddenTokenDifferentialTests(unittest.TestCase):
 
 
 class ValidationSnapshotTests(unittest.TestCase):
+    @requires_fixtures
     def test_validate_project_reads_validator_text_once_via_snapshot(self):
         self.assertTrue((ABE_RUN / 'unity_project').is_dir())
         cfg = load_config(ABE_CFG)
-        with tempfile.TemporaryDirectory(prefix='p23_val_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p23_val_') as td:
             td = Path(td)
             proj = td / 'unity_project'
             shutil.copytree(ABE_RUN / 'unity_project', proj)

@@ -4,21 +4,29 @@ Stdlib-only Python CLI that automates the validated Unity character integration 
 
 ## Layout
 
+The pipeline can be checked out at `<repo>/tools/character_pipeline` (the historical repo layout) or copied/cloned as a standalone pipeline directory. Paths in docs use `tools/character_pipeline/...` for the repo layout; from the pipeline directory itself the same files are `./...`, and tests resolve paths package-relative rather than assuming a fixed repo prefix.
+
 ```text
-tools/character_pipeline/
-  README.md, pyproject.toml, character_pipeline (shell entry point)
-  docs/                        detailed usage, configuration, shared-project, and development context
-  src/character_pipeline/      CLI, config validation, runner, 8 stages, source decode helpers
+tools/character_pipeline/                  (or standalone pipeline root)
+  README.md, pyproject.toml
+  character_pipeline                       POSIX shell wrapper (not used on Windows; use pip console script or python -m)
+  docs/                                    usage, configuration, shared-project, workspace, development docs
+  examples/windows/defaults.windows.json   Windows relative-path defaults override template
+  src/character_pipeline/                  CLI, config validation, runner, 8 stages, source decode helpers
   src/character_pipeline/_vendor/unity_bundle_inspector/
-                               bundled stdlib-only UnityFS/LZ4 bundle inspector library (no sibling tools/ checkout needed)
+                                           bundled stdlib-only UnityFS/LZ4 bundle inspector library
   src/character_pipeline/resources/
-                               packaged defaults.json + runtime templates (shader set, C# controller/editor/validator, Blender helpers, Unity scene/FBX meta templates)
-  templates/, defaults.json    convenience symlinks to the packaged resources for source checkouts
-  configs/                     one versioned JSON per character+costume (Kamiya Nao/Gust, Abe Nana/Usamin)
-  tests/                       unit + negative regression tests
-  scripts/validate_workspace.py  read-only workspace config/shared/export validation
-  scripts/archive/             archived historical M8/M17 scripts (unsupported, unchanged)
+                                           packaged defaults.json + runtime templates (shaders, C# controller/editor,
+                                           Blender helpers, Unity scene/FBX meta templates, unity_project template)
+  configs/                                 checked-in versioned costume configs (Kamiya Nao, Abe Nana, Moroboshi Kirari, Takamori Aiko)
+  tests/                                   unit + negative regression tests; tests/fixtures/ is local-only (README committed)
+  scripts/validate_workspace.py            read-only workspace config/shared/export validation
+  scripts/setup_windows.ps1                optional non-destructive Windows bootstrap
+  scripts/run_tests.py                     unittest runner that prints a skip-reason summary
+  scripts/archive/                         archived historical M8/M17 scripts (unsupported, unchanged)
 ```
+
+Runtime defaults/templates are loaded from packaged resources through `importlib.resources`; no `defaults.json` or `templates/` source-checkout symlinks are required. On Windows install with `python -m pip install .` and run the generated `.venv\Scripts\character_pipeline.exe` (or `python -m character_pipeline`); the bash wrapper is POSIX-only. On Linux/macOS `pip install .` likewise provides the `character_pipeline` console script.
 
 ## Quick start
 
@@ -40,6 +48,56 @@ PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline plan \
 ```
 
 See the documentation index below for the full command reference, workspaces, stages, shared-project operations, and cache maintenance.
+
+## Windows quickstart (PowerShell)
+
+Requirements: 64-bit Python 3.11+, the .NET 10 runtime (`Microsoft.NETCore.App 10.x`, download from https://dotnet.microsoft.com/download/dotnet/10.0), Git, [AssetStudioModCLI v0.20.0 portable](https://github.com/aelurum/AssetStudioMod/releases/download/v0.20.0/AssetStudioModCLI_net10_portable.zip), and Blender 5.3.1 for Windows x64. The portable AssetStudio zip does **not** bundle the .NET runtime (it is not self-contained); install the runtime separately and verify with:
+
+```powershell
+python --version
+& 'C:\Program Files\dotnet\dotnet.exe' --list-runtimes | Select-String 'Microsoft.NETCore.App 10\.'
+```
+
+```powershell
+git clone <url> C:\work\characterpipeline
+Set-Location C:\work\characterpipeline
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install .   # provides .\.venv\Scripts\character_pipeline.exe; ./character_pipeline is bash-only
+```
+
+Expected layout under the repo root:
+
+```text
+tools\AssetStudioModCli\AssetStudioModCLI.exe   (all files from AssetStudioModCLI_net10_portable.zip)
+tools\blender-5.3.1-windows-x64\blender.exe
+models\<Character>\<Costume>\*.unity3d
+shaders\*.unity3d
+examples\windows\defaults.windows.json            (relative-path override template)
+```
+
+`tools.dotnet_root` is the directory containing `dotnet.exe` (usually `C:/Program Files/dotnet`), not the AssetStudio folder. For a repo-layout checkout, pass the relative example override:
+
+```powershell
+$cp = '.\.venv\Scripts\character_pipeline.exe'
+$def = '.\examples\windows\defaults.windows.json'
+& $cp --defaults $def doctor
+& $cp --defaults $def discover ".\models\<Character>\<Costume>"
+& $cp --defaults $def init-config --source ".\models\<Character>\<Costume>" --output .\workspace\configs\draft.json --report .\workspace\configs\draft.report.json
+& $cp --defaults $def plan --config .\workspace\configs\draft.json
+```
+
+User defaults on Windows are also read from `%APPDATA%\character_pipeline\defaults.json` when neither `--defaults` nor `CHARACTER_PIPELINE_DEFAULTS` is set; precedence is `--defaults` > `CHARACTER_PIPELINE_DEFAULTS` > `%APPDATA%\character_pipeline\defaults.json`. Write JSON as UTF-8 **without BOM** (the loader accepts BOM for convenience, but no-BOM is preferred):
+
+```powershell
+$dir = Join-Path $env:APPDATA 'character_pipeline'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$json = Get-Content .\examples\windows\defaults.windows.json -Raw
+[System.IO.File]::WriteAllText((Join-Path $dir 'defaults.json'), $json, (New-Object System.Text.UTF8Encoding($false)))
+```
+
+Use absolute paths in the `%APPDATA%` copy (relative paths in an override resolve against that override file's directory). An optional non-destructive bootstrap script is provided at `scripts\setup_windows.ps1` (`-Force` required to replace existing tools/defaults). `fbx_zlib_preload` is POSIX-only and is ignored on Windows. The `doctor` command is read-only and reports Python/platform, packaged templates, shared shader/source roots, AssetStudio, .NET 10 runtime, Blender, and optional `--config` validity (use `--json` for machine-readable output). See [`docs/configuration.md`](docs/configuration.md#windows-defaults-and-tool-resolution) and [`docs/workspace-and-commands.md`](docs/workspace-and-commands.md#doctor) for details.
 
 ## Documentation
 

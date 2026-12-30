@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json, math, re, shutil, struct
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, run_command, stable_guid
+from ..util import resolve_config_path, ROOT, read_json, write_json, write_text, sha256_file, run_command, stable_guid, assetstudio_env
 from ..config import configured_variants, is_hq_only
 from .. import shader_registry
 from .. import texture_binding_policy as TBP
@@ -446,7 +446,7 @@ def run(ctx) -> dict:
                 and required not in resolved_set.get('fallback_names', set())):
             raise RuntimeError(f'unknown shader template for {required} in registry set {set_name}')
     # texture export via AssetStudio
-    asset = resolve_config_path(cfg['tools']['assetstudio_executable'], config_path=cfg.get('_path'), legacy_root=ROOT); env_as = {'DOTNET_ROOT': str(resolve_config_path(cfg['tools']['dotnet_root'], config_path=cfg.get('_path'), legacy_root=ROOT))}
+    asset = resolve_config_path(cfg['tools']['assetstudio_executable'], config_path=cfg.get('_path'), legacy_root=ROOT); env_as = assetstudio_env(cfg)
     tex_exports = {}; tex_assets = {}
     png_index = {}; exported_file_info = {}
     for bundle in cfg['materials']['texture_bundles']:

@@ -10,9 +10,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, repo_rel, fixture_rel)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.util import ROOT as PKG_ROOT, resolve_user_path, workspace_root
 from character_pipeline.config import load_config
 from character_pipeline.m15_add import detect_profile, default_config_path
@@ -23,7 +24,7 @@ from character_pipeline.shared_project import (
 )
 from character_pipeline import config_generator as CG
 
-SUBDIR = ROOT / 'tools/character_pipeline'
+SUBDIR = PIPELINE_DIR
 WRAPPER = SUBDIR / 'character_pipeline'
 RIINA_SRC_REL = 'tests/fixtures/models/Tada Riina/Dear My Music'
 AIKO_SRC_REL = 'tests/fixtures/models/Takamori Aiko/Reception Of Smiles'
@@ -72,13 +73,20 @@ def _run_wrapper(args, cwd=SUBDIR, workspace=None):
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     if workspace is not None:
         env['CHARACTER_PIPELINE_WORKSPACE'] = str(workspace)
-    return subprocess.run([str(WRAPPER)] + list(args), cwd=str(cwd), env=env,
+    if os.name == 'nt':
+        # The repo wrapper is a POSIX shell script; use the module entry point on Windows.
+        env['PYTHONPATH'] = str(SUBDIR / 'src')
+        cmd = [sys.executable, '-B', '-m', 'character_pipeline'] + list(args)
+    else:
+        cmd = [str(WRAPPER)] + list(args)
+    return subprocess.run(cmd, cwd=str(cwd), env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
 class PathResolutionTests(unittest.TestCase):
+    @requires_fixtures
     def test_library_paths_resolve_against_callee_cwd_and_defaults_against_repo_root(self):
-        with tempfile.TemporaryDirectory(prefix='m17_cwd_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='m17_cwd_') as td:
             td = Path(td)
             with chdir(SUBDIR):
                 self.assertEqual(PKG_ROOT, ROOT)
@@ -112,18 +120,19 @@ class PathResolutionTests(unittest.TestCase):
                                        shared_shader_root='tests/fixtures/source_roots/shared_shaders')
                 self.assertEqual(prep2.call_args.args[2], (FIXTURES / 'source_roots/shared_shaders').resolve())
 
+    @requires_fixtures
     def test_cli_discover_plan_and_shared_init_from_subfolder(self):
         disc = _run_wrapper(['discover', RIINA_SRC_REL])
         self.assertEqual(disc.returncode, 0, disc.stderr)
         info = json.loads(disc.stdout)
         self.assertEqual(info['bundle_count'], 9)
-        self.assertEqual(info['source'], 'tools/character_pipeline/tests/fixtures/models/Tada Riina/Dear My Music')
+        self.assertEqual(info['source'], repo_rel(FIXTURES / 'models/Tada Riina/Dear My Music'))
         plan = _run_wrapper(['plan', '--config', BLACK_CONFIG_REL])
         self.assertEqual(plan.returncode, 0, plan.stderr)
         planned = json.loads(plan.stdout)
         self.assertEqual(planned['readiness'], 'READY')
-        self.assertEqual(planned['plans'][0]['config'], 'tools/character_pipeline/tests/fixtures/configs/black_forest.json')
-        with tempfile.TemporaryDirectory(prefix='m17_cwd_shared_', dir='/tmp/opencode') as td:
+        self.assertEqual(planned['plans'][0]['config'], repo_rel(BLACK_CONFIG))
+        with tempfile.TemporaryDirectory(prefix='m17_cwd_shared_') as td:
             td = Path(td)
             ws = td / 'workspace'
             init = _run_wrapper(['shared-init', '--workspace', _rel_from_subdir(ws)])
@@ -139,9 +148,10 @@ class PathResolutionTests(unittest.TestCase):
             self.assertEqual(sp.returncode, 0, sp.stderr)
             self.assertEqual(json.loads(sp.stdout)['status'], 'PLAN')
 
+    @requires_fixtures
     def test_cli_add_from_subfolder_with_relative_export_source_work_and_report_paths(self):
         cfg_before = _sha(BLACK_CONFIG)
-        with tempfile.TemporaryDirectory(prefix='m17_cwd_add_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='m17_cwd_add_') as td:
             td = Path(td)
             target = td / 'target'; (target / 'Assets').mkdir(parents=True)
             rep_path = td / 'reports' / 'black.json'
@@ -158,7 +168,7 @@ class PathResolutionTests(unittest.TestCase):
             rep = json.loads(res.stdout)
             self.assertEqual(rep['status'], 'PASSED', rep.get('error'))
             self.assertEqual(rep['mode'], 'export')
-            self.assertEqual(rep['source'], 'tools/character_pipeline/tests/fixtures/models/Takamori Aiko/Black Forest Maiden')
+            self.assertEqual(rep['source'], repo_rel(FIXTURES / 'models/Takamori Aiko/Black Forest Maiden'))
             self.assertEqual(rep['target'], str(target.resolve()))
             self.assertTrue(rep['reused_approved_config'])
             self.assertEqual(rep['validation']['status'], 'PASSED')
@@ -169,14 +179,14 @@ class PathResolutionTests(unittest.TestCase):
             self.assertFalse((target / 'Assets/CharacterExports/takamori_aiko_black_forest_maiden/Shaders').exists())
 
     def test_workspace_root_configurable_and_default_paths(self):
-        with tempfile.TemporaryDirectory(prefix='m17_ws_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='m17_ws_') as td:
             td = Path(td)
             self.assertEqual(workspace_root(str(td / 'ws1')), (td / 'ws1').resolve())
             old = os.environ.get('CHARACTER_PIPELINE_WORKSPACE')
             try:
                 os.environ['CHARACTER_PIPELINE_WORKSPACE'] = str(td / 'ws2')
                 self.assertEqual(workspace_root(), (td / 'ws2').resolve())
-                self.assertEqual(default_config_path(Path('/tmp/target'), 'cid'), td / 'ws2' / 'configs' / 'cid' / 'approved.json')
+                self.assertEqual(default_config_path(td / 'target', 'cid'), td / 'ws2' / 'configs' / 'cid' / 'approved.json')
             finally:
                 if old is None: os.environ.pop('CHARACTER_PIPELINE_WORKSPACE', None)
                 else: os.environ['CHARACTER_PIPELINE_WORKSPACE'] = old

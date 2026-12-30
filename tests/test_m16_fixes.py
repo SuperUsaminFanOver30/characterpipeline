@@ -6,9 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.config import load_config
 from character_pipeline.config_generator import (
     InitConfigError, _asset_prefix, _assert_no_ignored_dependency,
@@ -37,6 +38,7 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
+@requires_fixtures
 class M16FixTests(unittest.TestCase):
     def test_new_asset_prefix_includes_costume_and_installed_configs_unchanged(self):
         costumes = []
@@ -168,7 +170,7 @@ class M16FixTests(unittest.TestCase):
                          for p in (proj / 'Pipeline/costumes').glob('*.json')}
             return proj, manifests, val
 
-        with tempfile.TemporaryDirectory(prefix='m16_orders_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='m16_orders_') as td:
             _, ab, val_ab = install_order(td, ['reception', 'black'])
             _, ba, val_ba = install_order(td, ['black', 'reception'])
             self.assertEqual(sorted(ab), ['takamori_aiko_black_forest_maiden', 'takamori_aiko_reception_of_smiles'])

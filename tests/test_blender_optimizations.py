@@ -2,9 +2,10 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-BLENDER = ROOT / 'tools/character_pipeline/templates/blender'
-GEOMETRY_STAGE = ROOT / 'tools/character_pipeline/src/character_pipeline/stages/geometry.py'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+BLENDER = TEMPLATES_ROOT / 'blender'
+GEOMETRY_STAGE = PIPELINE_DIR / 'src/character_pipeline/stages/geometry.py'
 
 
 class BlenderOptimizationContractTests(unittest.TestCase):

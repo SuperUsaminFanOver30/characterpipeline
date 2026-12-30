@@ -116,8 +116,8 @@ def cmd_validate(args):
     return 0 if res.get('status') == 'PASSED' else 1
 
 def cmd_init_config(args):
-    from .config_generator import init_config
     try:
+        from .config_generator import init_config
         report = init_config(_user_path(args.source), _user_path(args.output) if args.output else None,
                              report=_user_path(args.report), work_dir=_user_path(args.work_dir),
                              shared_shader_root=_user_path(args.shared_shader_root),
@@ -140,10 +140,10 @@ def cmd_init_config(args):
     return 0
 
 def cmd_shared_init(args):
-    from .shared_project import init_shared_project, SharedProjectError
     try:
+        from .shared_project import init_shared_project
         rep = init_shared_project(_user_path(args.project) if args.project else None, workspace=args.workspace)
-    except SharedProjectError as exc:
+    except Exception as exc:
         print(f'shared-init failed: {exc}', file=sys.stderr)
         return cli_exit_code(exc)
     _print_json(rep)
@@ -151,8 +151,8 @@ def cmd_shared_init(args):
 
 
 def cmd_shared_sync(args, plan=False):
-    from .shared_project import shared_sync, SharedProjectError
     try:
+        from .shared_project import shared_sync
         rep = shared_sync(_user_path(args.project) if args.project else None, _user_path(args.config),
                           work_dir=_user_path(args.work_dir),
                           plan=plan, reuse_work_dir=not getattr(args, 'no_reuse_work_dir', False),
@@ -166,8 +166,8 @@ def cmd_shared_sync(args, plan=False):
 
 
 def cmd_shared_remove(args):
-    from .shared_project import shared_remove, SharedProjectError
     try:
+        from .shared_project import shared_remove
         rep = shared_remove(_user_path(args.project) if args.project else None, args.costume, workspace=args.workspace)
     except Exception as exc:
         print(f'shared-remove failed: {exc}', file=sys.stderr)
@@ -177,8 +177,8 @@ def cmd_shared_remove(args):
 
 
 def cmd_shared_validate(args):
-    from .shared_project import shared_validate, SharedProjectError
     try:
+        from .shared_project import shared_validate
         rep = shared_validate(_user_path(args.project) if args.project else None, costume_id=args.costume, workspace=args.workspace)
     except Exception as exc:
         print(f'shared-validate failed: {exc}', file=sys.stderr)
@@ -188,8 +188,8 @@ def cmd_shared_validate(args):
 
 
 def cmd_shared_upgrade(args):
-    from .shared_project import shared_upgrade, SharedProjectError
     try:
+        from .shared_project import shared_upgrade
         rep = shared_upgrade(_user_path(args.project) if args.project else None, action=args.action, backup_id=args.backup,
                              templates_root=_user_path(args.templates_dir), workspace=args.workspace)
     except Exception as exc:
@@ -200,7 +200,13 @@ def cmd_shared_upgrade(args):
 
 
 def cmd_add(args):
-    from .m15_add import add_costume, M15Error
+    try:
+        from .m15_add import add_costume, M15Error
+    except Exception as exc:
+        print(json.dumps({'status': 'FAILED', 'operation': 'add', 'error': str(exc)},
+                         indent=2, sort_keys=True))
+        print(f'add failed: {exc}', file=sys.stderr)
+        return cli_exit_code(exc)
     try:
         rep = add_costume(
             _user_path(args.source),
@@ -253,7 +259,11 @@ def _add_batch_entry(source_path, rep):
 
 
 def cmd_add_batch(args):
-    from .m15_add import add_costume, M15Error
+    try:
+        from .m15_add import add_costume, M15Error
+    except Exception as exc:
+        print(f'add-batch failed: {exc}', file=sys.stderr)
+        return cli_exit_code(exc)
     sources = list(getattr(args, 'sources', None) or []) + list(getattr(args, 'sources_option', None) or [])
     if not sources:
         print('add-batch failed: at least one source is required', file=sys.stderr)
@@ -316,8 +326,8 @@ def cmd_add_batch(args):
 
 
 def cmd_cache_info(args):
-    from .cache_ops import cache_info
     try:
+        from .cache_ops import cache_info
         report = cache_info(workspace=getattr(args, 'workspace', None))
     except Exception as exc:
         print(f'cache-info failed: {exc}', file=sys.stderr)
@@ -327,8 +337,8 @@ def cmd_cache_info(args):
 
 
 def cmd_cache_prune(args):
-    from .cache_ops import cache_prune
     try:
+        from .cache_ops import cache_prune
         report = cache_prune(workspace=getattr(args, 'workspace', None),
                              apply=bool(getattr(args, 'apply', False)),
                              costume_id=getattr(args, 'costume', None),
@@ -338,6 +348,20 @@ def cmd_cache_prune(args):
         return cli_exit_code(exc)
     _print_json(report)
     return 0
+
+
+def cmd_doctor(args):
+    try:
+        from .doctor import run_doctor, format_doctor_report
+        report = run_doctor(config_path=args.config, source=args.source)
+    except Exception as exc:
+        print(f'doctor failed: {exc}', file=sys.stderr)
+        return cli_exit_code(exc)
+    if getattr(args, 'json', False):
+        _print_json(report)
+    else:
+        print(format_doctor_report(report))
+    return 0 if report.get('ok') else 1
 
 
 def build_parser():
@@ -442,6 +466,11 @@ def build_parser():
     sp = sub.add_parser('shared-validate', help='validate shared project and all installed costumes')
     sp.add_argument('--project'); sp.add_argument('--workspace', help='workspace root'); sp.add_argument('--costume')
     sp.set_defaults(func=cmd_shared_validate)
+    sp = sub.add_parser('doctor', help='read-only environment, tool, template, and source diagnostics')
+    sp.add_argument('--config', help='optional config JSON to validate and use for source/tool resolution')
+    sp.add_argument('--source', help='optional costume source directory to inspect')
+    sp.add_argument('--json', action='store_true', help='print structured JSON report')
+    sp.set_defaults(func=cmd_doctor)
     sp = sub.add_parser('cache-info', help='report workspace cache entries and apparent/allocated sizes (read-only)')
     sp.add_argument('--workspace', help='workspace root')
     sp.set_defaults(func=cmd_cache_info)
@@ -478,7 +507,11 @@ def main(argv=None):
     if override:
         os.environ[DEFAULTS_ENV] = str(_user_path(override))
     try:
-        return args.func(args)
+        try:
+            return args.func(args)
+        except Exception as exc:
+            print(f'{getattr(args, "command", "character_pipeline")} failed: {exc}', file=sys.stderr)
+            return cli_exit_code(exc)
     finally:
         if override:
             if previous is None:

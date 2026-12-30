@@ -28,19 +28,36 @@ Generated at `Assets/<asset-root>/Editor/CharacterEditorValidator.cs`.
 
 Generated GUIDs are deterministic hashes of asset paths/config seeds; no timestamps are written into generated text assets/reports. External AssetStudio/Blender `.blend`/`.fbx` binaries embed timestamps/random FileIds/object UIDs and are declared volatile in determinism comparison; all other generated files match across repeated runs after run-path/volatile-hash normalization.
 
-M8.1 fixes report serialization of Python sets in Blender export settings: `templates/blender/report_utils.py` emits sorted lists (`export_settings.object_types` is `['ARMATURE', 'MESH']`) instead of hash-seed-dependent `str(set)` output. `pipeline_code` fingerprinting also ignores generated `__pycache__`/`.pyc` artifacts.
+M8.1 fixes report serialization of Python sets in Blender export settings: `src/character_pipeline/resources/templates/blender/report_utils.py` emits sorted lists (`export_settings.object_types` is `['ARMATURE', 'MESH']`) instead of hash-seed-dependent `str(set)` output. `pipeline_code` fingerprinting also ignores generated `__pycache__`/`.pyc` artifacts.
 
 ```bash
 PYTHONPATH=tools/character_pipeline/src python3 -m unittest discover -s tools/character_pipeline/tests -v
+# or with skip-reason summary (portable across POSIX/Windows):
+python tools/character_pipeline/scripts/run_tests.py
 ```
 
 From `tools/character_pipeline` the deterministic test command is:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s tests
+# becomes on Windows:
+# py -3 -B -m unittest discover -s tests   (with PYTHONPATH=src)
+# or portable runner with skip summary:
+python scripts/run_tests.py
 ```
 
+A fresh clone has only `tests/fixtures/README.md`; fixture-dependent tests are annotated with `requires_fixtures` and skip with a reason, while the hermetic suite runs. See [`tests/fixtures/README.md`](../tests/fixtures/README.md) and `.github/workflows/ci.yml` (Ubuntu + Windows matrix).
+
 Tests include invalid config/duplicate mapping/resume-mismatch/batch-failure behavior and negative regressions for every M7 failure class (shader `_SpecColor`/`SV_Target`/object-space outline, missing `m_TexEnvs`, unbound required texture, missing FBX `externalObjects`/prefab, mapping mismatch/legacy remap, leftover other-character name, missing audio module, nested animation target direct-child assumption).
+
+## Windows compatibility notes
+
+- Project locks never import `fcntl` on Windows; the POSIX `flock` backend is replaced by `msvcrt.locking` (persistent lock files under `<workspace>/locks/`). Unsupported platforms fail with a clear `ProjectLockError`.
+- `run_command` uses process-group kill on POSIX and `taskkill /PID <pid> /T /F` on Windows timeout, always closing and removing spool temp files; ANSI escape sequences are stripped and `\r` progress output is split/collapsed before warning extraction and returned tails.
+- `write_bytes_atomic`/`write_json` retry transient Windows `PermissionError` / sharing violations (`winerror` 5/32) on `os.replace` with bounded backoff while preserving unique temp names and cleanup.
+- JSON defaults/config loading accepts UTF-8 with or without BOM (`utf-8-sig`); generated files are written UTF-8 without BOM.
+- `--defaults`/`CHARACTER_PIPELINE_DEFAULTS` resolve relative paths against the override file directory; Windows user defaults use `%APPDATA%\character_pipeline\defaults.json`.
+- The bash wrapper `character_pipeline` is POSIX-only; Windows uses the installed console script `character_pipeline.exe` or `python -m character_pipeline`.
 
 ## History map
 

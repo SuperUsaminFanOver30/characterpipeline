@@ -24,6 +24,7 @@ from .prepare_source import (WORK_LAYOUT_INIT, WORK_LAYOUT_STAGE_CACHE,
 from .verify_draft import verify_draft_independent
 from .init_config import init_config as _init_config_impl
 from .util import run_command
+from .config import preflight_tool_paths
 
 __all__ = [
     'InitConfigError', 'STOPWORDS', '_OMIT',
@@ -42,6 +43,9 @@ __all__ = [
 
 def _prepare_extraction_and_dumps(source_abs, work_dir, shared_shader_dir, tools,
                                   bundle_names=None, *, layout=WORK_LAYOUT_INIT):
+    preflight_tool_paths({'tools': tools, '_path': None},
+                         require_assetstudio=True, require_dotnet=True,
+                         require_blender=False)
     # Route through the facade attribute so callers/tests can patch run_command.
     return _prepare_extraction_and_dumps_impl(
         source_abs, work_dir, shared_shader_dir, tools,

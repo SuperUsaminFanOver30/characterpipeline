@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, expected_default_assetstudio)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.config_generator import (
     InitConfigError, _parse_head_identity, _expected_bundle_names, _bundle_role,
     _validate_roles_against_content, _material_texture_bindings, _select_template_set,
@@ -82,16 +83,17 @@ class InitConfigAmbiguityTests(unittest.TestCase):
     def test_unknown_shader_template_fails(self):
         prov = _Provenance()
         with self.assertRaisesRegex(InitConfigError, 'no set covering source shader names'):
-            _select_template_set(['Cygames/Not/ARealShader'], ROOT / 'tools/character_pipeline/templates/shaders', prov)
+            _select_template_set(['Cygames/Not/ARealShader'], TEMPLATES_ROOT / 'shaders', prov)
 
     def test_registry_set_selection_v1_vs_v2(self):
         prov = _Provenance()
         base = ['Cygames/3DLive/Chara/CharaDefault', 'Cygames/3DLive/Chara/CharaDefaultNoOutLine', 'Unlit/Texture']
-        self.assertEqual(_select_template_set(base, ROOT / 'tools/character_pipeline/templates/shaders', prov)[0], 'character_neutral_v1')
+        self.assertEqual(_select_template_set(base, TEMPLATES_ROOT / 'shaders', prov)[0], 'character_neutral_v1')
         self.assertEqual(_select_template_set(base + ['Cygames/3DLive/Chara/CharaTexLuminous'],
-                                              ROOT / 'tools/character_pipeline/templates/shaders', prov)[0], 'character_neutral_v2')
+                                              TEMPLATES_ROOT / 'shaders', prov)[0], 'character_neutral_v2')
 
 
+@requires_fixtures
 class InitConfigOverwriteTests(unittest.TestCase):
     def test_refuses_existing_output_config_before_work(self):
         with tempfile.TemporaryDirectory() as td:
@@ -113,6 +115,7 @@ class InitConfigOverwriteTests(unittest.TestCase):
             self.assertEqual(rep.read_text(), 'old')
 
 
+@requires_fixtures
 class InitConfigDerivationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -241,7 +244,7 @@ class InitConfigDerivationTests(unittest.TestCase):
 
     def test_streaming_verifier_detects_raw_index_tos_and_json_tampering(self):
         import base64
-        with tempfile.TemporaryDirectory(prefix='p15_verify_mut_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p15_verify_mut_') as td:
             dumps_copy = Path(td) / 'dumps'
             shutil.copytree(self.dumps, dumps_copy)
 
@@ -316,7 +319,7 @@ class InitConfigDerivationTests(unittest.TestCase):
             cfg_path.write_text(json.dumps(self.draft))
             loaded = config_mod.load_config(cfg_path)
             self.assertEqual({k: v for k, v in loaded.items() if not k.startswith('_')}, self.report['effective_config'])
-            self.assertEqual(loaded['tools']['assetstudio_executable'], str((ROOT / 'tools/AssetStudioModCli/AssetStudioModCLI').resolve()))
+            self.assertEqual(loaded['tools']['assetstudio_executable'], expected_default_assetstudio())
             self.assertEqual(loaded['unity']['target_version'], '2022.3.22f1')
             self.assertEqual(loaded['blender']['preview_resolution'], 512)
 
@@ -342,6 +345,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
         self.assertEqual(defaults['blender']['render_previews'], True)
         self.assertEqual(defaults['unity']['target_version'], '2022.3.22f1')
 
+    @requires_fixtures
     def test_existing_configs_merge_unchanged(self):
         for p in sorted((FIXTURES / 'configs/legacy').glob('*.json')):
             raw = json.loads(p.read_text())
@@ -357,6 +361,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
         p.write_text(json.dumps(base))
         return p
 
+    @requires_fixtures
     def test_plan_reports_not_ready_for_unresolved_human_review(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._unresolved_config(td)
@@ -374,6 +379,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
             paths = {u['path'] for u in plan['unresolved_human_review_fields']}
             self.assertIn('validation.forbidden_tokens[0]', paths)
 
+    @requires_fixtures
     def test_plan_reports_ready_for_resolved_config(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / 'ready.json'
@@ -386,6 +392,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
             self.assertTrue(data['config_ready'])
             self.assertEqual(data['readiness'], 'READY')
 
+    @requires_fixtures
     def test_run_rejects_unresolved_human_review_before_creating_output(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._unresolved_config(td)
@@ -397,6 +404,7 @@ class DefaultsAndReadinessTests(unittest.TestCase):
             self.assertIn('unresolved human-review placeholder values', err.getvalue())
             self.assertFalse(outdir.exists())
 
+    @requires_fixtures
     def test_batch_marks_unresolved_config_failed_without_running(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._unresolved_config(td)

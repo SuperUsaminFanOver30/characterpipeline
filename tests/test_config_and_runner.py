@@ -2,9 +2,10 @@ import json, shutil, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 import sys
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.config import load_config, validate_config
 from character_pipeline.runner import run_pipeline
 from character_pipeline.stages.discovery import discover_source
@@ -12,6 +13,7 @@ from character_pipeline.cli import main
 
 CFG = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
 
+@requires_fixtures
 class ConfigAndRunnerTests(unittest.TestCase):
     def setUp(self):
         self.cfg = json.loads(CFG.read_text())

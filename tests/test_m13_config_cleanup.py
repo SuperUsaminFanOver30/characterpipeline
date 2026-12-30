@@ -8,9 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, repo_rel, fixture_rel)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.cli import main as cli_main
 from character_pipeline.config import (
     BUNDLED_UNITY_TEMPLATE_PROJECT, LEGACY_UNITY_TEMPLATE_PROJECT,
@@ -51,11 +52,11 @@ class M13ConfigCleanupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.standard_draft, cls.standard_report = _derive(
-            'tools/character_pipeline/tests/fixtures/models/Takamori Aiko/Reception Of Smiles',
-            'tools/character_pipeline/tests/fixtures/runs/m10_aiko', 'standard')
+            fixture_rel('models/Takamori Aiko/Reception Of Smiles'),
+            fixture_rel('runs/m10_aiko'), 'standard')
         cls.hq_draft, cls.hq_report = _derive(
-            'tools/character_pipeline/tests/fixtures/models/Tada Riina/Dear My Music',
-            'tools/character_pipeline/tests/fixtures/runs/m12_riina', 'hq-only')
+            fixture_rel('models/Tada Riina/Dear My Music'),
+            fixture_rel('runs/m12_riina'), 'hq-only')
 
     def _load_raw(self, raw):
         with tempfile.TemporaryDirectory() as td:
@@ -64,7 +65,7 @@ class M13ConfigCleanupTests(unittest.TestCase):
             return load_config(p)
 
     def test_defaults_have_one_source_and_bundled_unity_template(self):
-        raw = json.loads((ROOT / 'tools/character_pipeline/defaults.json').read_text())
+        raw = json.loads((PIPELINE_DIR / 'src/character_pipeline/resources/defaults.json').read_text())
         self.assertEqual(raw['names']['namespace'], 'CharacterPipeline')
         self.assertNotIn('controller_namespace', raw['unity'])
         self.assertNotIn('template_project', raw['unity'])

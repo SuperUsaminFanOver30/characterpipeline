@@ -3,8 +3,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import shared_candidate, shared_common, shared_manifests
 from character_pipeline import shared_snapshot, shared_transactions, shared_validation
@@ -74,7 +75,7 @@ class SharedProjectFacadeTests(unittest.TestCase):
         self.assertNotEqual(key_a, key_b)
 
         import tempfile
-        with tempfile.TemporaryDirectory(prefix='p26_legacy_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p26_legacy_') as td:
             td = Path(td)
             legacy = td / 'M1_AUTOMATION/runs/run_name/unity_project'
             legacy.mkdir(parents=True)

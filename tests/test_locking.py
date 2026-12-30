@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -10,9 +12,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import locking
 from character_pipeline import shared_project as SP
@@ -22,7 +25,7 @@ from character_pipeline import m15_assets as E
 
 class ProjectLockTests(unittest.TestCase):
     def test_project_lock_is_exclusive_across_processes_and_persistent(self):
-        with tempfile.TemporaryDirectory(prefix='p17_lock_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p17_lock_') as td:
             td = Path(td)
             target = td / 'target_project'
             other = td / 'other_project'
@@ -46,7 +49,7 @@ class ProjectLockTests(unittest.TestCase):
                     "    raise SystemExit(7)\n"
                 )
                 env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
-                           PYTHONPATH=str(ROOT / 'tools/character_pipeline/src'))
+                           PYTHONPATH=str(PIPELINE_DIR / 'src'))
                 child = subprocess.run([sys.executable, '-B', '-c', script, str(target), str(ws)],
                                        env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(child.returncode, 7, child.stderr)
@@ -58,8 +61,86 @@ class ProjectLockTests(unittest.TestCase):
                 self.assertEqual(metadata2['operation'], 'again')
             self.assertTrue(lock_path.is_file())
 
+    def test_unsupported_lock_backend_reports_clean_project_lock_error(self):
+        with tempfile.TemporaryDirectory(prefix='p01_backend_') as td:
+            td = Path(td)
+            with mock.patch.object(locking, '_LOCK_BACKEND', None):
+                with self.assertRaisesRegex(locking.ProjectLockError, 'unsupported'):
+                    with locking.project_lock(td / 'target', 'op', workspace=td / 'ws'):
+                        pass
+
+    def test_cli_import_failure_returns_clean_error_without_traceback(self):
+        from character_pipeline import cli
+        err = io.StringIO()
+        with mock.patch.dict(sys.modules, {'character_pipeline.shared_project': None}):
+            with contextlib.redirect_stderr(err):
+                rc = cli.main(['shared-init'])
+        self.assertEqual(rc, 1)
+        text = err.getvalue()
+        self.assertIn('shared-init failed:', text)
+        self.assertNotIn('Traceback', text)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows msvcrt lock backend')
+    def test_windows_msvcrt_lock_backend_is_selected_and_metadata_persists(self):
+        self.assertEqual(locking._LOCK_BACKEND, 'msvcrt')
+        with tempfile.TemporaryDirectory(prefix='p2_winlock_') as td:
+            td = Path(td)
+            target = td / 'target'
+            ws = td / 'ws'
+            lock_path = locking.lock_path_for(target, workspace=ws)
+            with locking.project_lock(target, 'win_op', workspace=ws) as meta:
+                self.assertEqual(meta['operation'], 'win_op')
+                self.assertTrue(lock_path.is_file())
+                self.assertGreaterEqual(lock_path.stat().st_size, 1)
+                data = json.loads(lock_path.read_text(encoding='utf-8'))
+                self.assertEqual(data['pid'], os.getpid())
+                child = subprocess.run(
+                    [sys.executable, '-B', '-c',
+                     'import sys; from character_pipeline.locking import project_lock, ProjectLockError\n'
+                     'try:\n'
+                     '    with project_lock(sys.argv[1], "child", workspace=sys.argv[2]):\n'
+                     '        print("ACQUIRED")\n'
+                     'except ProjectLockError as exc:\n'
+                     '    print(str(exc), file=sys.stderr); raise SystemExit(7)\n',
+                     str(target), str(ws)],
+                    env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+                             PYTHONPATH=str(PIPELINE_DIR / 'src')),
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(child.returncode, 7, child.stderr)
+                self.assertIn('project busy', child.stderr)
+            with locking.project_lock(target, 'win_again', workspace=ws):
+                pass
+
+    def test_windows_busy_errors_are_classified_as_lock_contention(self):
+        self.assertTrue(locking._is_lock_busy(BlockingIOError('busy')))
+        self.assertTrue(locking._is_lock_busy(OSError(13, 'Access is denied')))
+        for code in (33, 36):
+            exc = OSError(13, 'Access is denied')
+            exc.winerror = code
+            self.assertTrue(locking._is_lock_busy(exc))
+        self.assertFalse(locking._is_lock_busy(OSError(2, 'No such file or directory')))
+
+    def test_lock_file_metadata_is_valid_json_and_persists(self):
+        with tempfile.TemporaryDirectory(prefix='p01_meta_') as td:
+            td = Path(td)
+            target = td / 'target'
+            ws = td / 'ws'
+            with locking.project_lock(target, 'meta_op', workspace=ws):
+                lock_path = locking.lock_path_for(target, workspace=ws)
+                data = json.loads(lock_path.read_text(encoding='utf-8'))
+                self.assertEqual(data['schema_version'], locking.LOCK_SCHEMA_VERSION)
+                self.assertEqual(data['operation'], 'meta_op')
+                self.assertEqual(data['pid'], os.getpid())
+                self.assertEqual(data['target'], str(target.resolve()))
+            self.assertTrue(lock_path.is_file())
+            # Lock file never grows stale trailing bytes from a previous longer value.
+            with locking.project_lock(target, 'x', workspace=ws):
+                pass
+            data = json.loads(lock_path.read_text(encoding='utf-8'))
+            self.assertEqual(data['operation'], 'x')
+
     def test_stale_lock_file_does_not_block_and_lock_metadata_is_reused(self):
-        with tempfile.TemporaryDirectory(prefix='p17_stale_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p17_stale_') as td:
             td = Path(td)
             target = td / 'target'
             ws = td / 'ws'
@@ -70,8 +151,9 @@ class ProjectLockTests(unittest.TestCase):
                 self.assertEqual(meta['operation'], 'fresh')
             self.assertTrue(lock_path.is_file())
 
+    @requires_fixtures
     def test_shared_sync_detects_target_change_during_precompute_and_releases_lock(self):
-        with tempfile.TemporaryDirectory(prefix='p17_sync_changed_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p17_sync_changed_') as td:
             td = Path(td)
             project = td / 'shared_project'
             shutil.copytree(FIXTURES / 'shared_project', project)
@@ -98,8 +180,9 @@ class ProjectLockTests(unittest.TestCase):
             with locking.project_lock(project, 'after_failure', workspace=ws):
                 pass
 
+    @requires_fixtures
     def test_shared_remove_reports_project_busy_when_lock_held(self):
-        with tempfile.TemporaryDirectory(prefix='p17_busy_shared_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p17_busy_shared_') as td:
             td = Path(td)
             project = td / 'shared_project'
             shutil.copytree(FIXTURES / 'shared_project', project)
@@ -113,7 +196,7 @@ class ProjectLockTests(unittest.TestCase):
             self.assertEqual(SP._shared_state_digest(project), before)
 
     def test_export_detects_busy_lock_and_target_change_during_precompute(self):
-        with tempfile.TemporaryDirectory(prefix='p17_export_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p17_export_') as td:
             td = Path(td)
             target = td / 'export_project'
             target.mkdir()

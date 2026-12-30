@@ -16,11 +16,11 @@ workspace/
   manifests/                    migration hash manifest and verification summary
 ```
 
-`run` without `--output` writes `workspace/runs/<costume>/<run_id>/` and stages under `workspace/cache/<costume>/<run_id>/` (`--run-id` optional). `add` defaults to `workspace/projects/shared_unity_project`, `workspace/configs/<shared_id>/approved.json`, workspace cache/run directories; explicit `--project`, `--export-to`, `--config-out`, `--work-dir`, `--report-out`, and `--output` remain supported. Tests use only `tools/character_pipeline/tests/fixtures/` and temporary workspaces. `workspace/projects`, `runs`, `cache`, `history`, assets and source bundles are excluded from version control.
+`run` without `--output` writes `workspace/runs/<costume>/<run_id>/` and stages under `workspace/cache/<costume>/<run_id>/` (`--run-id` optional). `add` defaults to `workspace/projects/shared_unity_project`, `workspace/configs/<shared_id>/approved.json`, workspace cache/run directories; explicit `--project`, `--export-to`, `--config-out`, `--work-dir`, `--report-out`, and `--output` remain supported. Tests use only the pipeline-relative `tests/fixtures/` directory (local-only data; see `tests/fixtures/README.md`) and temporary workspaces. `workspace/projects`, `runs`, `cache`, `history`, assets and source bundles are excluded from version control.
 
 ## Commands
 
-Relative paths supplied on the command line resolve against the caller's current working directory (source roots may also be config-relative or external absolute paths; the default shared shader root comes from overridable defaults resolved against the active project root, and packaged defaults/templates resolve from package resources). The examples below are shown from the repository root; `PYTHONPATH=tools/character_pipeline/src` is equivalent to `./tools/character_pipeline/character_pipeline`, and the wrapper can be invoked from any directory or from a standalone copied pipeline directory (with a defaults override pointing external tools/shared shaders at their current locations when needed).
+Relative paths supplied on the command line resolve against the caller's current working directory (source roots may also be config-relative or external absolute paths; the default shared shader root comes from overridable defaults resolved against the active project root, and packaged defaults/templates resolve from package resources). The examples below are shown from the repository root; `PYTHONPATH=tools/character_pipeline/src` is equivalent to `./tools/character_pipeline/character_pipeline` on POSIX, and the wrapper can be invoked from any directory or from a standalone copied pipeline directory (with a defaults override pointing external tools/shared shaders at their current locations when needed). On Windows use the installed `character_pipeline.exe` or `python -m character_pipeline`; the shell wrapper is POSIX-only.
 
 ```bash
 # M15 one-step add (see add-costume.md first)
@@ -94,10 +94,22 @@ PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline cache-prun
 
 `cache-prune` reports `candidates`, `reclaimable_*_bytes`, `deleted`, `freed_*_bytes`, and `dry_run`/`mode` fields. `--dry-run` and `--apply` are mutually exclusive; without `--apply` pruning is always a read-only dry run. Unrecognized top-level files/directories are reported as non-prunable `other` entries and left untouched.
 
+## Doctor
+
+```bash
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline --defaults <override.json> doctor
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline --defaults <override.json> doctor --json
+PYTHONPATH=tools/character_pipeline/src python3 -m character_pipeline doctor --config <config.json> --source <costume-dir> --json
+```
+
+`doctor` is read-only. It checks Python version/platform, packaged templates (`CharacterPrototypeController.cs`, `shader_registry.json`, Unity project template), shared shader root and optional source root (must exist and contain `.unity3d` files), AssetStudio executable, `dotnet_root`/`dotnet.exe` plus `Microsoft.NETCore.App 10.x` runtime, Blender executable (`--version`), and optional config schema validation. It prints a human table or `--json` report and exits `0` only when all configured checks pass (`1` on failed checks, `2` for usage/config errors). On Windows use `.venv\Scripts\character_pipeline.exe --defaults examples\windows\defaults.windows.json doctor`; user defaults can also live at `%APPDATA%\character_pipeline\defaults.json`.
+
 ## Workspace validation
 
 ```bash
 python3 tools/character_pipeline/scripts/validate_workspace.py --workspace workspace
+# Windows PowerShell:
+# py -3 tools\character_pipeline\scripts\validate_workspace.py --workspace workspace
 ```
 
 `validate_workspace.py` performs read-only validation of configs under `<workspace>/configs`, the shared Unity project (`<workspace>/projects/shared_unity_project` unless `--shared-project` is given), and the export project (`<workspace>/projects/export_project` unless `--export-project` is given). It exits `0` only when all discovered configs are ready and all discovered projects validate. Historical `m8_validate_delivery.py`/`migrate_to_workspace.py` scripts are archived unchanged under `scripts/archive/` and are not current entry points.

@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from ..util import resolve_config_path, ROOT, read_json, write_json, run_command, sha256_file, extract_warning_lines
+from ..util import resolve_config_path, ROOT, read_json, write_json, run_command, sha256_file, extract_warning_lines, assetstudio_env
 from ..asset_classifier import classify_dump
 from ..config import is_hq_only
 from ..runner import WORK_PROFILE_CANDIDATE_ASSETS
@@ -14,7 +14,7 @@ def run(ctx) -> dict:
     candidate_profile = ctx.work_profile == WORK_PROFILE_CANDIDATE_ASSETS
     disc = read_json(ctx.stage_dir('01_discovery') / 'discovery.json')
     asset = resolve_config_path(cfg['tools']['assetstudio_executable'], config_path=cfg.get('_path'), legacy_root=ROOT)
-    env = {'DOTNET_ROOT': str(resolve_config_path(cfg['tools']['dotnet_root'], config_path=cfg.get('_path'), legacy_root=ROOT))}
+    env = assetstudio_env(cfg)
     groups = (('character', 'character'),) if candidate_profile else (('character', 'character'), ('shaders', 'shaders'))
     seeded_snapshot = bool(getattr(ctx, 'source_snapshot_seeded', False))
     records = []

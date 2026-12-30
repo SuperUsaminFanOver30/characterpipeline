@@ -4,16 +4,18 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-TEMPLATES = ROOT / 'tools/character_pipeline/templates/shaders'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, requires_repo_files)
+TEMPLATES = TEMPLATES_ROOT / 'shaders'
 REGISTRY = TEMPLATES / 'shader_registry.json'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline import shader_registry
 from character_pipeline.stages.materials import (
     _make_material_yaml, sanitize_material_saved_properties, STEPPED_TANGENT_FLAG,
 )
 
 
+@requires_repo_files('research/chara_tex_anim/proposed/shader_registry_entry.proposed.json', 'research/chara_tex_color_blend/proposed/shader_registry_entry.proposed.json', 'research/chara_tex_scroll/proposed/shader_registry_entry.proposed.json', 'research/standard/proposed/shader_registry_entry.proposed.json', 'research/vertexlit/proposed/shader_registry_entry.proposed.json', 'research/chara_tex_anim/uv_texture_validation.json', 'research/chara_tex_color_blend/curve_validation.json', 'research/chara_tex_scroll/mesh_uv_usage.json', 'research/standard/proposed/builtin_shader_mapping.proposed.json', 'research/vertexlit/evidence.json')
 class ProposedShaderRevisionTests(unittest.TestCase):
     def _json(self, rel):
         with open(ROOT / rel, encoding='utf-8') as fh:

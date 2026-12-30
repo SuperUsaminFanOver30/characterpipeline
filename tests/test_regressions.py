@@ -1,14 +1,15 @@
 import json, shutil, tempfile, unittest
 from pathlib import Path
 import sys
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.config import load_config
 from character_pipeline.stages import validation as V
 from character_pipeline.stages.animation import validate_recursive_target_paths
 
-TEMPLATES = ROOT / 'tools/character_pipeline/templates/shaders'
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
+TEMPLATES = TEMPLATES_ROOT / 'shaders'
+FIXTURES = FIXTURES_DIR
 ABE_CFG = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
 ABE_RUN = FIXTURES / 'runs/m08_abe'
 NAO_RUN = FIXTURES / 'runs/m08_kamiya'

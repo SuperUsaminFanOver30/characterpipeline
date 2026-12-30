@@ -4,9 +4,10 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, repo_rel, fixture_rel)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import (cg_common, derive_animation, derive_draft, derive_geometry,
                                 derive_materials, init_config as init_config_module,
@@ -58,12 +59,12 @@ class ConfigGeneratorFacadeTests(unittest.TestCase):
 
     def test_derive_golden_hashes_unchanged_after_split(self):
         cases = (
-            ('standard', 'tools/character_pipeline/tests/fixtures/models/Takamori Aiko/Reception Of Smiles',
-             'tools/character_pipeline/tests/fixtures/runs/m10_aiko', 'standard',
+            ('standard', fixture_rel('models/Takamori Aiko/Reception Of Smiles'),
+             fixture_rel('runs/m10_aiko'), 'standard',
              '3edafce0538106c76482d80aac3f5dacddb9d7b1cb5d95635519d2b504c5fd48',
              '39a570d756a23a8013c8a48f9d11bae46b87bef99eeae39554804e15236dcd13'),
-            ('hq_only', 'tools/character_pipeline/tests/fixtures/models/Tada Riina/Dear My Music',
-             'tools/character_pipeline/tests/fixtures/runs/m12_riina', 'hq-only',
+            ('hq_only', fixture_rel('models/Tada Riina/Dear My Music'),
+             fixture_rel('runs/m12_riina'), 'hq-only',
              '64bfb76505cc8f82526b4304f640f6306744df8e6f6fff90e22bbff1915440f6',
              '00bb576d6847dd257788e96738bd47f4ce1c5103cbe2fc18523fdedfda9673b9'),
         )

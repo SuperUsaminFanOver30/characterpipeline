@@ -9,9 +9,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline.config import load_config
 from character_pipeline import m15_assets as E
 from character_pipeline.m15_add import (
@@ -139,7 +140,7 @@ class M15AddTests(unittest.TestCase):
         expected_files = sorted({f for cid in COSTUMES for f in reports[cid]['shared_shaders']['files']})
         self.assertEqual(shader_files, expected_files)
         for fn in shader_files:
-            self.assertEqual((shared_dir / fn).read_bytes(), (ROOT / 'tools/character_pipeline/templates/shaders' / fn).read_bytes(), fn)
+            self.assertEqual((shared_dir / fn).read_bytes(), (TEMPLATES_ROOT / 'shaders' / fn).read_bytes(), fn)
             meta = (shared_dir / (fn + '.meta')).read_text()
             self.assertIn('guid: ' + E.shared_shader_guid(fn), meta)
         # No C#/scenes/prefabs/settings/assets or per-costume shader copies.

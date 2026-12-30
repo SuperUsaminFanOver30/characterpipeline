@@ -364,6 +364,9 @@ def _prepare_work(cfg: dict, work_dir: Path, *, reuse: bool = True) -> dict:
     if reuse and isinstance(old, dict) and _overall_cache_hit(old, work_dir, cfg, key, stage_ids):
         tool_cache.save()
         return {'cache_hit': True, 'work_dir': work_dir, 'cache_key': key}
+    from .config import preflight_tool_paths
+    preflight_tool_paths(cfg, require_assetstudio=True, require_dotnet=True,
+                         require_blender=True)
     marker_reusable = bool(
         reuse and isinstance(old, dict)
         and old.get('schema_version') == WORK_CACHE_SCHEMA_VERSION

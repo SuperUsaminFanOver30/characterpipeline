@@ -12,8 +12,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-PIPELINE = ROOT / 'tools/character_pipeline'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, expected_default_assetstudio)
+PIPELINE = PIPELINE_DIR
 FIXTURES = PIPELINE / 'tests/fixtures'
 sys.path.insert(0, str(PIPELINE / 'src'))
 
@@ -62,7 +63,7 @@ def _copy_pipeline(destination: Path, *, repo_layout: bool) -> tuple[Path, Path]
 def _clean_env(**updates) -> dict:
     env = {k: v for k, v in os.environ.items()
            if k not in ('PYTHONPATH', 'CHARACTER_PIPELINE_DEFAULTS',
-                        'CHARACTER_PIPELINE_WORKSPACE', 'XDG_CONFIG_HOME')}
+                        'CHARACTER_PIPELINE_WORKSPACE', 'XDG_CONFIG_HOME', 'APPDATA')}
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env.update(updates)
     return env
@@ -71,6 +72,41 @@ def _clean_env(**updates) -> dict:
 def _run_subprocess(cmd, *, cwd: Path, env: dict, timeout: int = 120):
     return subprocess.run([str(c) for c in cmd], cwd=str(cwd), env=env,
                           capture_output=True, text=True, timeout=timeout)
+
+
+def _cli_command(pipeline_dir: Path, args, *, env: dict) -> list:
+    if os.name == 'nt':
+        env['PYTHONPATH'] = str(pipeline_dir / 'src')
+        return [sys.executable, '-B', '-m', 'character_pipeline'] + list(args)
+    wrapper = pipeline_dir / 'character_pipeline'
+    return [str(wrapper)] + list(args)
+
+
+def _write_fake_assetstudio(td: Path, calls_file: Path):
+    impl = td / 'fake_assetstudio_impl.py'
+    calls_file_abs = str(calls_file)
+    impl.write_text(
+        'import sys\n'
+        'from pathlib import Path\n'
+        'args = sys.argv[1:]\n'
+        f'Path({calls_file_abs!r}).write_text("\\n".join(args) + "\\n")\n'
+        'out = Path(args[args.index("-o") + 1])\n'
+        'out.mkdir(parents=True, exist_ok=True)\n'
+        '(out / "asset@1.json").write_text("{}\\n")\n',
+        encoding='utf-8')
+    if os.name == 'nt':
+        cmd = td / 'AssetStudioModCLI.cmd'
+        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{impl}" %*\r\n', encoding='utf-8')
+        return cmd
+    cmd = td / 'AssetStudioModCLI'
+    cmd.write_text(
+        f'#!{sys.executable}\n'
+        'import runpy, sys\n'
+        f'sys.argv = [{str(impl)!r}] + sys.argv[1:]\n'
+        f'runpy.run_path({str(impl)!r}, run_name="__main__")\n',
+        encoding='utf-8')
+    cmd.chmod(cmd.stat().st_mode | stat.S_IXUSR)
+    return cmd
 
 
 def _minimal_raw_config() -> dict:
@@ -84,7 +120,7 @@ def _minimal_raw_config() -> dict:
 
 class DetachedCopyTests(unittest.TestCase):
     def test_flat_and_repo_layout_copies_run_wrapper_cli_and_bundled_inspector(self):
-        with tempfile.TemporaryDirectory(prefix='p34_copy_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p34_copy_') as td:
             td = Path(td)
             empty_xdg = td / 'empty_xdg'
             empty_xdg.mkdir()
@@ -95,9 +131,10 @@ class DetachedCopyTests(unittest.TestCase):
                     self.assertFalse((root / 'tools/unity_bundle_inspector').exists())
                     self.assertFalse((root / 'tools/AssetStudioModCli').exists())
                     self.assertFalse((root / 'shaders').exists())
-                    wrapper = pipeline_dir / 'character_pipeline'
                     env = _clean_env(XDG_CONFIG_HOME=str(empty_xdg))
-                    help_run = _run_subprocess([wrapper, '--help'], cwd=root, env=env)
+                    cmd_args = ['--help']
+                    help_run = _run_subprocess(_cli_command(pipeline_dir, cmd_args, env=env),
+                                               cwd=root, env=env)
                     self.assertEqual(help_run.returncode, 0, help_run.stderr)
                     self.assertIn('character_pipeline', help_run.stdout)
 
@@ -147,7 +184,7 @@ class DetachedCopyTests(unittest.TestCase):
                     self.assertEqual((outdir / 'sample.unity3d').read_bytes(), payload)
 
     def test_real_stage01_discovery_runs_with_bundled_inspector_in_detached_copy(self):
-        with tempfile.TemporaryDirectory(prefix='p34_stage01_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p34_stage01_') as td:
             td = Path(td)
             root, pipeline_dir = _copy_pipeline(td / 'repo', repo_layout=True)
             source = td / 'Character' / 'Costume'
@@ -196,8 +233,9 @@ class DetachedCopyTests(unittest.TestCase):
             self.assertIn('character_pipeline._vendor.unity_bundle_inspector', log)
             self.assertNotIn('tools/unity_bundle_inspector', log)
 
+    @requires_fixtures
     def test_override_defaults_supply_current_assetstudio_and_config_relative_roots(self):
-        with tempfile.TemporaryDirectory(prefix='p34_override_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p34_override_') as td:
             td = Path(td)
             root, pipeline_dir = _copy_pipeline(td / 'repo', repo_layout=True)
             empty_xdg = td / 'empty_xdg'
@@ -210,7 +248,7 @@ class DetachedCopyTests(unittest.TestCase):
             override_blender = override_dir / 'blender_bin'
             override_blender.write_text('#!/bin/sh\n', encoding='utf-8')
             override_blender.chmod(0o755)
-            current_assetstudio = str((ROOT / 'tools/AssetStudioModCli/AssetStudioModCLI').resolve())
+            current_assetstudio = expected_default_assetstudio()
             override = {
                 'tools': {'assetstudio_executable': current_assetstudio},
                 'blender': {'primary_executable': 'blender_bin'},
@@ -235,10 +273,10 @@ class DetachedCopyTests(unittest.TestCase):
             cfg2 = cfg_dir / 'two.json'
             cfg2.write_text(json.dumps(raw2), encoding='utf-8')
 
-            wrapper = pipeline_dir / 'character_pipeline'
-            cp = _run_subprocess(
-                [wrapper, '--defaults', override_path, 'plan', '--config', cfg1, '--config', cfg2],
-                cwd=root, env=_clean_env(XDG_CONFIG_HOME=str(empty_xdg)))
+            env = _clean_env(XDG_CONFIG_HOME=str(empty_xdg))
+            args = ['--defaults', override_path, 'plan', '--config', cfg1, '--config', cfg2]
+            cp = _run_subprocess(_cli_command(pipeline_dir, args, env=env),
+                                 cwd=root, env=env)
             self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
             data = json.loads(cp.stdout)
             self.assertEqual(data['readiness'], 'READY')
@@ -272,7 +310,7 @@ class DetachedCopyTests(unittest.TestCase):
 
 class BundledInspectorRuntimeTests(unittest.TestCase):
     def test_prepare_source_uses_bundled_inspector_and_tool_override_executable(self):
-        with tempfile.TemporaryDirectory(prefix='p34_prep_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p34_prep_') as td:
             td = Path(td)
             source = td / 'source'
             source.mkdir()
@@ -280,19 +318,8 @@ class BundledInspectorRuntimeTests(unittest.TestCase):
             (source / 'bundle.unity3d').write_bytes(payload)
             shared = td / 'shared'
             shared.mkdir()
-            fake_as = td / 'AssetStudioModCLI'
             calls_file = td / 'assetstudio_calls.txt'
-            fake_as.write_text(
-                f'#!{sys.executable}\n'
-                'import sys\n'
-                'from pathlib import Path\n'
-                'args = sys.argv[1:]\n'
-                f'Path({str(calls_file)!r}).write_text("\\n".join(args) + "\\n")\n'
-                'out = Path(args[args.index("-o") + 1])\n'
-                'out.mkdir(parents=True, exist_ok=True)\n'
-                '(out / "asset@1.json").write_text("{}\\n")\n',
-                encoding='utf-8')
-            fake_as.chmod(fake_as.stat().st_mode | stat.S_IXUSR)
+            fake_as = _write_fake_assetstudio(td, calls_file)
             dotnet_root = td / 'dotnet'
             dotnet_root.mkdir()
             work = td / 'work'
@@ -317,8 +344,9 @@ class BundledInspectorRuntimeTests(unittest.TestCase):
             self.assertNotIn('tools/unity_bundle_inspector', env.get('PYTHONPATH', ''))
             self.assertEqual(recorded[-1][0][0], str(fake_as))
 
+    @requires_fixtures
     def test_init_config_default_shared_shader_root_uses_defaults_override(self):
-        with tempfile.TemporaryDirectory(prefix='p34_initdef_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p34_initdef_') as td:
             td = Path(td)
             override_dir = td / 'override'
             override_dir.mkdir()
@@ -346,17 +374,23 @@ class BundledInspectorRuntimeTests(unittest.TestCase):
             self.assertFalse(report.exists())
 
     def test_resolve_config_path_finds_bare_command_on_path(self):
-        with tempfile.TemporaryDirectory(prefix='p34_path_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p34_path_') as td:
             td = Path(td)
             bindir = td / 'bin'
             bindir.mkdir()
-            cmd = bindir / 'fake-assetstudio'
-            cmd.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
-            cmd.chmod(0o755)
+            if os.name == 'nt':
+                cmd = bindir / 'fake-assetstudio.cmd'
+                cmd.write_text('@echo off\r\nexit /b 0\r\n', encoding='utf-8')
+                name = 'fake-assetstudio'
+            else:
+                cmd = bindir / 'fake-assetstudio'
+                cmd.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+                cmd.chmod(0o755)
+                name = 'fake-assetstudio'
             old_path = os.environ.get('PATH', '')
             os.environ['PATH'] = str(bindir) + os.pathsep + old_path
             try:
-                resolved = util.resolve_config_path('fake-assetstudio', legacy_root=td / 'repo')
+                resolved = util.resolve_config_path(name, legacy_root=td / 'repo')
             finally:
                 if old_path:
                     os.environ['PATH'] = old_path

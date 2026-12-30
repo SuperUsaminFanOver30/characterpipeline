@@ -1,0 +1,254 @@
+import contextlib
+import copy
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+PIPELINE = PIPELINE_DIR
+FIXTURES = PIPELINE / 'tests/fixtures'
+sys.path.insert(0, str(PIPELINE / 'src'))
+
+from character_pipeline import cli, config, doctor, util
+from character_pipeline.errors import ConfigValidationError
+from character_pipeline.util import resource_text
+
+
+class WindowsDefaultsTests(unittest.TestCase):
+    def test_platform_defaults_are_windows_specific_and_linux_unchanged(self):
+        base = json.loads(resource_text('defaults.json'))
+        windows = copy.deepcopy(base)
+        config._apply_platform_defaults(
+            windows, windows=True, env={'ProgramFiles': 'C:/Program Files'},
+            root=Path('/tmp/repo'))
+        self.assertEqual(windows['tools']['python'], 'python')
+        self.assertEqual(windows['tools']['dotnet_root'], str(Path('C:/Program Files') / 'dotnet'))
+        self.assertTrue(windows['tools']['assetstudio_executable'].endswith('AssetStudioModCLI.exe'))
+        self.assertEqual(windows['tools']['fbx_zlib_preload'], '')
+        self.assertTrue(windows['blender']['primary_executable'].endswith('blender.exe'))
+        self.assertEqual(windows['blender']['primary_executable'],
+                         windows['blender']['secondary_executable'])
+        # Linux base defaults are not mutated by the Windows overlay.
+        linux = copy.deepcopy(base)
+        config._apply_platform_defaults(linux, windows=False, env={}, root=Path('/tmp/repo'))
+        self.assertEqual(linux, base)
+
+    def test_platform_defaults_discovers_tool_blender_under_tools(self):
+        with tempfile.TemporaryDirectory(prefix='p11_blender_') as td:
+            root = Path(td)
+            blender = root / 'tools' / 'blender-custom-windows-x64' / 'blender.exe'
+            blender.parent.mkdir(parents=True)
+            blender.write_bytes(b'blender')
+            data = json.loads(resource_text('defaults.json'))
+            config._apply_platform_defaults(data, windows=True, env={}, root=root)
+            self.assertEqual(data['blender']['primary_executable'],
+                             'tools/blender-custom-windows-x64/blender.exe')
+
+    def test_windows_defaults_loaded_with_platform_override_and_appdata(self):
+        with tempfile.TemporaryDirectory(prefix='p11_appdata_') as td:
+            appdata = Path(td) / 'AppData/Roaming'
+            user_defaults = appdata / 'character_pipeline' / 'defaults.json'
+            user_defaults.parent.mkdir(parents=True)
+            user_defaults.write_text(json.dumps({'unity': {'target_version': '2099.2.2'}}),
+                                     encoding='utf-8-sig')
+            env = {'APPDATA': str(appdata)}
+            with mock.patch.object(config, 'IS_WINDOWS', True), \
+                 mock.patch.dict(os.environ, env, clear=True):
+                defaults = config.load_defaults()
+            self.assertEqual(defaults['unity']['target_version'], '2099.2.2')
+            self.assertEqual(defaults['tools']['python'], 'python')
+            self.assertEqual(defaults['tools']['fbx_zlib_preload'], '')
+            self.assertTrue(defaults['tools']['assetstudio_executable'].lower().endswith(
+                'assetstudiomodcli.exe'))
+
+    def test_defaults_bom_is_accepted_and_invalid_json_is_clear(self):
+        with tempfile.TemporaryDirectory(prefix='p11_bom_') as td:
+            td = Path(td)
+            override_dir = td / 'cfg'
+            (override_dir / 'bin').mkdir(parents=True)
+            override = override_dir / 'defaults.json'
+            text = json.dumps({
+                'tools': {'assetstudio_executable': 'bin/AssetStudioModCLI.exe'},
+                'blender': {'primary_executable': 'blender/blender.exe'},
+                'source': {'shared_shader_root': '../shaders'},
+            })
+            override.write_bytes(b'\xef\xbb\xbf' + text.encode('utf-8'))
+            defaults = config.load_defaults(override)
+            self.assertEqual(defaults['tools']['assetstudio_executable'],
+                             str((override_dir / 'bin/AssetStudioModCLI.exe').resolve()))
+            self.assertEqual(defaults['blender']['primary_executable'],
+                             str((override_dir / 'blender/blender.exe').resolve()))
+            self.assertEqual(defaults['source']['shared_shader_root'],
+                             str((override_dir / '../shaders').resolve()))
+            bad = td / 'bad.json'
+            bad.write_bytes(b'\xef\xbb\xbf{not valid')
+            with self.assertRaisesRegex(ConfigValidationError, 'not valid JSON'):
+                config.load_defaults(bad)
+            unknown = td / 'unknown.json'
+            unknown.write_text(json.dumps({'unknown_section': {}}), encoding='utf-8-sig')
+            with self.assertRaisesRegex(ConfigValidationError, 'valid keys') as ctx:
+                config.load_defaults(unknown)
+            self.assertIn('tools', str(ctx.exception))
+
+    def test_resolve_config_path_selects_exe_suffix_on_windows(self):
+        with tempfile.TemporaryDirectory(prefix='p11_exe_') as td:
+            td = Path(td)
+            bin_dir = td / 'bin'
+            bin_dir.mkdir()
+            exe = bin_dir / 'AssetStudioModCLI.exe'
+            exe.write_bytes(b'fake')
+            with mock.patch.object(util, 'IS_WINDOWS', True):
+                rel = util.resolve_config_path('bin/AssetStudioModCLI', base_dir=td, legacy_root=td)
+                absolute = util.resolve_config_path(str(bin_dir / 'AssetStudioModCLI'), legacy_root=td)
+            self.assertEqual(rel, exe.resolve())
+            self.assertEqual(absolute, exe.resolve())
+
+    def test_assetstudio_env_omits_ld_preload_on_windows_and_blank_preload(self):
+        cfg = {'tools': {'dotnet_root': '/dotnet', 'fbx_zlib_preload': '/lib/libz.so.1'}, '_path': None}
+        with mock.patch.object(util, 'IS_WINDOWS', True):
+            env = util.assetstudio_env(cfg)
+        self.assertIn('DOTNET_ROOT', env)
+        self.assertNotIn('LD_PRELOAD', env)
+        with mock.patch.object(util, 'IS_WINDOWS', False):
+            env_posix = util.assetstudio_env(cfg)
+            self.assertEqual(env_posix['LD_PRELOAD'], str((Path('/lib/libz.so.1')).resolve()))
+            blank = util.assetstudio_env({'tools': {'dotnet_root': '/dotnet', 'fbx_zlib_preload': ''}})
+            self.assertNotIn('LD_PRELOAD', blank)
+
+    def test_preflight_reports_resolved_missing_tools_with_actionable_hint(self):
+        with tempfile.TemporaryDirectory(prefix='p11_pre_') as td:
+            td = Path(td)
+            cfg = {
+                '_path': None,
+                'tools': {
+                    'assetstudio_executable': str(td / 'missing-as'),
+                    'dotnet_root': str(td / 'missing-dotnet'),
+                    'fbx_zlib_preload': '',
+                },
+                'blender': {'primary_executable': str(td / 'missing-blender')},
+            }
+            with self.assertRaises(ConfigValidationError) as ctx:
+                config.preflight_tool_paths(cfg, require_blender=True)
+            msg = str(ctx.exception)
+            self.assertIn('assetstudio_executable not found', msg)
+            self.assertIn(str(td / 'missing-as'), msg)
+            self.assertIn('dotnet_root is missing the dotnet executable', msg)
+            self.assertIn('Microsoft.NETCore.App 10.x', msg)
+            self.assertIn('blender.primary_executable not found', msg)
+            self.assertIn('--defaults', msg)
+            # Supply valid files and verify preflight succeeds.
+            as_exe = td / 'as'
+            as_exe.write_bytes(b'as')
+            dotnet_root = td / 'dotnet'
+            dotnet_root.mkdir()
+            (dotnet_root / ('dotnet.exe' if config.IS_WINDOWS else 'dotnet')).write_bytes(b'dotnet')
+            blender = td / 'blender'
+            blender.write_bytes(b'blender')
+            good = {
+                '_path': None,
+                'tools': {'assetstudio_executable': str(as_exe),
+                          'dotnet_root': str(dotnet_root),
+                          'fbx_zlib_preload': ''},
+                'blender': {'primary_executable': str(blender)},
+            }
+            resolved = config.preflight_tool_paths(good, require_blender=True)
+            self.assertEqual(resolved['assetstudio_executable'], str(as_exe.resolve()))
+            self.assertEqual(resolved['blender_primary_executable'], str(blender.resolve()))
+
+
+class DoctorTests(unittest.TestCase):
+    def _fake_defaults(self):
+        return {
+            'source': {'shared_shader_root': 'shaders'},
+            'tools': {'assetstudio_executable': 'as', 'dotnet_root': 'dotnet', 'fbx_zlib_preload': ''},
+            'blender': {'primary_executable': 'blender'},
+        }
+
+    def test_doctor_report_structure_status_and_format(self):
+        with tempfile.TemporaryDirectory(prefix='p12_doc_') as td:
+            td = Path(td)
+            good = {'ok': True, 'detail': 'ok', 'skipped': False}
+            with mock.patch.object(doctor, 'load_defaults', return_value=self._fake_defaults()), \
+                 mock.patch.object(doctor, 'defaults_override_path', return_value=None), \
+                 mock.patch.object(doctor, '_check_templates', return_value=dict(good)), \
+                 mock.patch.object(doctor, '_check_source_root', return_value=dict(good)), \
+                 mock.patch.object(doctor, '_check_tool', return_value=dict(good)), \
+                 mock.patch.object(doctor, '_check_dotnet', return_value=dict(good)):
+                report = doctor.run_doctor(source=td)
+            self.assertTrue(report['ok'])
+            self.assertEqual(report['status'], 'PASSED')
+            names = [c['name'] for c in report['checks']]
+            for expected in ('python', 'platform', 'defaults', 'templates', 'shared_shader_root',
+                             'source_root', 'assetstudio', 'dotnet', 'blender'):
+                self.assertIn(expected, names)
+            text = doctor.format_doctor_report(report)
+            self.assertIn('[OK] python:', text)
+            self.assertIn('Status: PASSED', text)
+
+    def test_doctor_cli_json_output_and_failure_exit_code(self):
+        report = {'schema_version': 1, 'ok': True, 'status': 'PASSED',
+                  'checks': [{'name': 'python', 'ok': True, 'detail': 'ok'}]}
+        out = io.StringIO()
+        with mock.patch('character_pipeline.doctor.run_doctor', return_value=report):
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(['doctor', '--json'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.getvalue())['status'], 'PASSED')
+        report['ok'] = False
+        report['status'] = 'FAILED'
+        out = io.StringIO()
+        with mock.patch('character_pipeline.doctor.run_doctor', return_value=report):
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(['doctor'])
+        self.assertEqual(rc, 1)
+        self.assertIn('Status: FAILED', out.getvalue())
+
+    def test_doctor_missing_config_reports_clean_failure(self):
+        with tempfile.TemporaryDirectory(prefix='p12_doc_cfg_') as td:
+            td = Path(td)
+            with mock.patch.object(doctor, 'load_defaults', return_value=self._fake_defaults()), \
+                 mock.patch.object(doctor, 'defaults_override_path', return_value=None), \
+                 mock.patch.object(doctor, '_check_templates', return_value={'ok': True, 'detail': 'ok'}), \
+                 mock.patch.object(doctor, '_check_source_root', return_value={'ok': True, 'detail': 'ok'}), \
+                 mock.patch.object(doctor, '_check_tool', return_value={'ok': True, 'detail': 'ok'}), \
+                 mock.patch.object(doctor, '_check_dotnet', return_value={'ok': True, 'detail': 'ok'}):
+                report = doctor.run_doctor(config_path=td / 'missing.json')
+            self.assertFalse(report['ok'])
+            self.assertEqual(report['status'], 'FAILED')
+            self.assertFalse(report['config']['ok'])
+            self.assertIn('config not found', report['config']['detail'])
+
+
+class WindowsSubprocessHelperTests(unittest.TestCase):
+    def test_replace_retryable_detects_windows_sharing_and_permission_errors(self):
+        self.assertTrue(util._is_replace_retryable(PermissionError(13, 'Access is denied')))
+        exc = OSError(13, 'Access is denied')
+        exc.winerror = 32
+        self.assertTrue(util._is_replace_retryable(exc))
+        exc5 = OSError(13, 'Access is denied')
+        exc5.winerror = 5
+        self.assertTrue(util._is_replace_retryable(exc5))
+        self.assertFalse(util._is_replace_retryable(OSError(2, 'No such file')))
+
+    def test_kill_process_group_uses_taskkill_on_windows(self):
+        proc = SimpleNamespace(pid=4242, kill=mock.Mock(), wait=mock.Mock())
+        with mock.patch.object(util.os, 'name', 'nt'), \
+             mock.patch.object(util.subprocess, 'run') as run:
+            util._kill_process_group(proc)
+        run.assert_called_once()
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:4], ['taskkill', '/PID', '4242', '/T'])
+        self.assertEqual(argv[4], '/F')
+        proc.kill.assert_called_once()
+        proc.wait.assert_called_once()
+
+
+if __name__ == '__main__':
+    unittest.main()

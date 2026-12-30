@@ -4,8 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import fingerprint as FP
 from character_pipeline import m15_assets
@@ -44,7 +45,7 @@ class DeadCodeCleanupTests(unittest.TestCase):
 
 class PipelineCodeHashCleanupTests(unittest.TestCase):
     def test_legacy_blender_tooling_excluded_from_runtime_code_hash(self):
-        with tempfile.TemporaryDirectory(prefix='p31_hash_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p31_hash_') as td:
             root = Path(td)
             src = root / 'src/character_pipeline'
             templates = src / 'resources/templates'

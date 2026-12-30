@@ -3,6 +3,8 @@ import atexit, functools, hashlib, json, os, re, shlex, shutil, signal, subproce
 from importlib import resources as importlib_resources
 from pathlib import Path
 
+IS_WINDOWS = os.name == 'nt'
+
 def _detect_repo_root() -> Path | None:
     here = Path(__file__).resolve()
     # Historical source checkout layout: <repo>/tools/character_pipeline/...
@@ -127,13 +129,28 @@ def _config_file_path(config_path) -> Path | None:
     return p.resolve()
 
 
+def _path_with_windows_exe(path: Path) -> Path:
+    if IS_WINDOWS and not path.suffix and path.suffix.lower() != '.exe':
+        return path.with_name(path.name + '.exe')
+    return path
+
+
+def _candidate_variants(path: Path) -> list[Path]:
+    out = [path]
+    exe = _path_with_windows_exe(path)
+    if exe != path:
+        out.append(exe)
+    return out
+
+
 def resolve_config_path(path_value, *, config_path=None, base_dir=None,
                         legacy_root: Path | None = ROOT) -> Path:
     """Resolve a tool/template path from a config.
 
-    Absolute paths are returned unchanged. Relative paths are resolved against
-    the config file's directory first (or explicit base_dir), never assuming
-    the repository root. Historical configs that stored repository-root-relative
+    Absolute paths are returned unchanged (on Windows an extensionless existing
+    sibling with ``.exe`` is selected). Relative paths are resolved against the
+    config file's directory first (or explicit base_dir), never assuming the
+    repository root. Historical configs that stored repository-root-relative
     paths still fall back to legacy_root when the config-relative path does not
     exist; the legacy root AssetStudioModCli symlink path also maps to
     tools/AssetStudioModCli when present.
@@ -141,6 +158,9 @@ def resolve_config_path(path_value, *, config_path=None, base_dir=None,
     raw = str(path_value)
     p = Path(raw).expanduser()
     if p.is_absolute():
+        for variant in _candidate_variants(p):
+            if variant.exists():
+                return variant.resolve()
         return p.resolve()
     bases = []
     if base_dir is not None:
@@ -150,25 +170,28 @@ def resolve_config_path(path_value, *, config_path=None, base_dir=None,
         bases.append(cfp.parent)
     candidates = []
     for base in bases:
-        cand = (base / p).resolve()
-        candidates.append(cand)
-        if cand.exists():
-            return cand
+        for variant in _candidate_variants(base / p):
+            cand = variant.resolve()
+            candidates.append(cand)
+            if cand.exists():
+                return cand
     legacy_bases = []
     if legacy_root is not None:
         legacy_bases.append(Path(legacy_root).resolve())
     # Historical repository-root-relative AssetStudio path compatibility.
     if p.parts and p.parts[0] == 'AssetStudioModCli':
         for root in legacy_bases:
-            alias = (root / 'tools' / p).resolve()
-            candidates.append(alias)
-            if alias.exists():
-                return alias
+            for variant in _candidate_variants(root / 'tools' / p):
+                alias = variant.resolve()
+                candidates.append(alias)
+                if alias.exists():
+                    return alias
     for root in legacy_bases:
-        cand = (root / p).resolve()
-        candidates.append(cand)
-        if cand.exists():
-            return cand
+        for variant in _candidate_variants(root / p):
+            cand = variant.resolve()
+            candidates.append(cand)
+            if cand.exists():
+                return cand
     # Packaged templates moved under character_pipeline/resources/templates; keep
     # historical repo-relative config paths working in installed wheels.
     packaged_parts = None
@@ -183,14 +206,29 @@ def resolve_config_path(path_value, *, config_path=None, base_dir=None,
             return packaged
     # Bare executable names may be supplied by the user's PATH (for example a
     # relative/override 'blender' or 'AssetStudioModCLI' config value).
-    if len(p.parts) == 1 and shutil.which(raw):
-        resolved = Path(shutil.which(raw)).resolve()
-        if resolved not in candidates:
-            candidates.append(resolved)
-        return resolved
+    if len(p.parts) == 1:
+        for which_name in ([raw, raw + '.exe'] if IS_WINDOWS and not p.suffix else [raw]):
+            found = shutil.which(which_name)
+            if found:
+                resolved = Path(found).resolve()
+                if resolved not in candidates:
+                    candidates.append(resolved)
+                return resolved
     if candidates:
         return candidates[0]
     return (Path.cwd() / p).resolve()
+
+
+def assetstudio_env(cfg: dict) -> dict:
+    """Environment for AssetStudio: DOTNET_ROOT plus POSIX-only LD_PRELOAD."""
+    tools = cfg.get('tools') or {}
+    env = {'DOTNET_ROOT': str(resolve_config_path(tools.get('dotnet_root', ''),
+                                                   config_path=cfg.get('_path'), legacy_root=ROOT))}
+    preload = tools.get('fbx_zlib_preload')
+    if not IS_WINDOWS and isinstance(preload, str) and preload.strip():
+        env['LD_PRELOAD'] = str(resolve_config_path(preload, config_path=cfg.get('_path'),
+                                                    legacy_root=ROOT))
+    return env
 
 
 def resolve_config_source_root(cfg: dict, key: str = 'source_root') -> Path:
@@ -283,14 +321,33 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 def read_json(path: Path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+ATOMIC_REPLACE_ATTEMPTS = 8
+ATOMIC_REPLACE_BACKOFF_SECONDS = 0.02
+
+
+def _is_replace_retryable(exc: BaseException) -> bool:
+    if not isinstance(exc, OSError):
+        return False
+    if getattr(exc, 'winerror', None) in (5, 32):
+        return True
+    return isinstance(exc, PermissionError)
+
 
 def write_bytes_atomic(path: Path, data: bytes) -> None:
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp')
     try:
         tmp.write_bytes(data)
-        os.replace(tmp, path)
+        for attempt in range(ATOMIC_REPLACE_ATTEMPTS):
+            try:
+                os.replace(tmp, path)
+                break
+            except OSError as exc:
+                if attempt + 1 >= ATOMIC_REPLACE_ATTEMPTS or not _is_replace_retryable(exc):
+                    raise
+                time.sleep(min(ATOMIC_REPLACE_BACKOFF_SECONDS * (attempt + 1), 0.25))
     finally:
         try:
             if tmp.exists():
@@ -313,6 +370,21 @@ def stable_guid(seed: str, name: str) -> str:
 SUBPROCESS_OUTPUT_TAIL_BYTES = 64 * 1024
 SUBPROCESS_MAX_WARNING_LINES = 1000
 WARNING_LINE_RE = re.compile(r'\[(Warning|Error|Fatal)\]')
+ANSI_ESCAPE_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+SPOOL_UNLINK_ATTEMPTS = 20
+SPOOL_UNLINK_BACKOFF_SECONDS = 0.05
+MAX_WARNING_LINE_CHARS = 4096
+
+
+def strip_ansi_escapes(text: str) -> str:
+    return ANSI_ESCAPE_RE.sub('', text)
+
+
+def _normalize_captured_line(text: str, *, truncate: bool = False) -> str:
+    cleaned = strip_ansi_escapes(text).replace('\x00', '')
+    if truncate and len(cleaned) > MAX_WARNING_LINE_CHARS:
+        cleaned = cleaned[-MAX_WARNING_LINE_CHARS:]
+    return cleaned
 
 
 def extract_warning_lines(result: dict) -> list[str]:
@@ -320,12 +392,21 @@ def extract_warning_lines(result: dict) -> list[str]:
     if 'warning_lines' in result:
         return list(result.get('warning_lines') or [])
     text = (result.get('stdout') or '') + '\n' + (result.get('stderr') or '')
-    return [ln for ln in text.splitlines() if WARNING_LINE_RE.search(ln)]
+    out = []
+    for ln in text.splitlines():
+        cleaned = _normalize_captured_line(ln, truncate=True).strip()
+        if WARNING_LINE_RE.search(cleaned):
+            out.append(cleaned)
+    return out
 
 
 def _read_spool_summary(spool, *, tail_limit: int = SUBPROCESS_OUTPUT_TAIL_BYTES,
                         max_warnings: int = SUBPROCESS_MAX_WARNING_LINES) -> tuple[str, list[str]]:
-    """Read a captured output spool once: bounded tail plus full-stream warning matches."""
+    """Read a captured output spool once: bounded tail plus full-stream warning matches.
+
+    ANSI escapes are stripped and ``\r`` progress updates are treated as logical
+    line boundaries so a warning/error line cannot absorb the whole progress stream.
+    """
     spool.flush()
     spool.seek(0)
     tail = bytearray()
@@ -340,7 +421,7 @@ def _read_spool_summary(spool, *, tail_limit: int = SUBPROCESS_OUTPUT_TAIL_BYTES
         if len(tail) > tail_limit:
             del tail[:len(tail) - tail_limit]
         data = line_buf + chunk
-        lines = data.split(b'\n')
+        lines = re.split(rb'[\r\n]', data)
         line_buf = lines.pop()
         if len(line_buf) > line_limit:
             line_buf = line_buf[-line_limit:]
@@ -348,14 +429,18 @@ def _read_spool_summary(spool, *, tail_limit: int = SUBPROCESS_OUTPUT_TAIL_BYTES
             for raw in lines:
                 if len(warnings) >= max_warnings:
                     break
-                text = raw.decode('utf-8', errors='replace')
+                if not raw:
+                    continue
+                text = _normalize_captured_line(raw.decode('utf-8', errors='replace'), truncate=True)
                 if WARNING_LINE_RE.search(text):
                     warnings.append(text)
     if line_buf and len(warnings) < max_warnings:
-        text = line_buf.decode('utf-8', errors='replace')
+        text = _normalize_captured_line(line_buf.decode('utf-8', errors='replace'), truncate=True)
         if WARNING_LINE_RE.search(text):
             warnings.append(text)
-    return tail.decode('utf-8', errors='replace'), warnings
+    tail_text = strip_ansi_escapes(tail.decode('utf-8', errors='replace'))
+    tail_text = tail_text.replace('\r\n', '\n').replace('\r', '\n')
+    return tail_text, warnings
 
 
 def _kill_process_group(proc) -> None:
@@ -363,6 +448,14 @@ def _kill_process_group(proc) -> None:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError, OSError):
+            pass
+    elif os.name == 'nt':
+        try:
+            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10, check=False, creationflags=flags)
+        except Exception:
             pass
     try:
         proc.kill()
@@ -372,6 +465,20 @@ def _kill_process_group(proc) -> None:
         proc.wait(timeout=10)
     except Exception:
         pass
+
+
+def _unlink_spool(path: Path) -> None:
+    p = Path(path)
+    for attempt in range(SPOOL_UNLINK_ATTEMPTS):
+        try:
+            p.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt + 1 >= SPOOL_UNLINK_ATTEMPTS:
+                return
+            time.sleep(SPOOL_UNLINK_BACKOFF_SECONDS)
 
 
 def _write_command_log(log_path: Path, command: list[str], cwd: Path, *, exit_code,
@@ -418,8 +525,13 @@ def run_command(command, *, cwd: Path = ROOT, env: dict | None = None, log_path:
         spool_dir = log_path.parent
     else:
         spool_dir = None
-    stdout_spool = tempfile.TemporaryFile(mode='w+b', dir=spool_dir)
-    stderr_spool = tempfile.TemporaryFile(mode='w+b', dir=spool_dir)
+    spool_paths = []
+    def _make_spool():
+        f = tempfile.NamedTemporaryFile(mode='w+b', dir=spool_dir, prefix='.cp_spool_', delete=False)
+        spool_paths.append(Path(f.name))
+        return f
+    stdout_spool = _make_spool()
+    stderr_spool = _make_spool()
     started = time.monotonic()
     proc = None
     returncode = None
@@ -455,8 +567,13 @@ def run_command(command, *, cwd: Path = ROOT, env: dict | None = None, log_path:
                                    duration=duration, stdout_spool=stdout_spool,
                                    stderr_spool=stderr_spool, spawn_error=spawn_error)
         finally:
-            stdout_spool.close()
-            stderr_spool.close()
+            for spool in (stdout_spool, stderr_spool):
+                try:
+                    spool.close()
+                except OSError:
+                    pass
+            for spool_path in spool_paths:
+                _unlink_spool(spool_path)
     return {"command": command, "exit_code": returncode,
             "stdout": stdout_tail, "stderr": stderr_tail,
             "warning_lines": warning_lines, "timed_out": timed_out,

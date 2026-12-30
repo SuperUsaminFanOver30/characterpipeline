@@ -6,9 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline.config import load_config
 from character_pipeline import config_generator as CG
@@ -33,7 +34,7 @@ class SourceSnapshotTests(unittest.TestCase):
         self.assertEqual(_clip_names_from_report(None), [])
 
     def test_stage_cache_extraction_uses_single_inspect_extract_and_canonical_paths(self):
-        with tempfile.TemporaryDirectory(prefix='p13_extract_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p13_extract_') as td:
             td = Path(td)
             source_abs = td / 'char_src'; source_abs.mkdir()
             (source_abs / 'b1.unity3d').write_bytes(b'payload')
@@ -88,11 +89,12 @@ class SourceSnapshotTests(unittest.TestCase):
             self.assertFalse((work / 'extracted_character').exists())
             self.assertFalse((work / 'dumps_character').exists())
 
+    @requires_fixtures
     def test_source_snapshot_marker_and_prepare_work_reuse_without_stage_01_02_subprocesses(self):
         cfg_path = FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json'
         cfg = load_config(cfg_path)
         expected = sorted(cfg['source']['expected_bundles'])
-        with tempfile.TemporaryDirectory(prefix='p13_seeded_work_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p13_seeded_work_') as td:
             work = Path(td) / 'work'
             stage01 = work / 'stages/01_discovery'
             stage02 = work / 'stages/02_analysis'
@@ -148,7 +150,7 @@ class SourceSnapshotTests(unittest.TestCase):
             self.assertEqual(marker_data['cache_key'], SP._work_cache_key(cfg))
 
     def test_promote_source_snapshot_moves_contents_rewrites_paths_and_replaces_old_cache(self):
-        with tempfile.TemporaryDirectory(prefix='p13_promote_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p13_promote_') as td:
             td = Path(td)
             final = td / 'work_final'
             final.mkdir()

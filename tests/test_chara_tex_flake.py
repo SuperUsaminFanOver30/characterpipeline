@@ -4,10 +4,11 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-TEMPLATES = ROOT / 'tools/character_pipeline/templates/shaders'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures, requires_repo_files)
+TEMPLATES = TEMPLATES_ROOT / 'shaders'
 EVIDENCE = ROOT / 'research/chara_tex_flake/chara_tex_flake_evidence.json'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(SRC_DIR))
 from character_pipeline import shader_registry
 from character_pipeline.config_generator import _Provenance, _select_template_set
 
@@ -67,9 +68,8 @@ class CharaTexFlakeApprovalTests(unittest.TestCase):
         self.assertIn('half darkHeadroom = 1.0 - saturate(dot(saturate(col), half3(0.333, 0.333, 0.333)));', frag)
         self.assertIn('col += flakeTerm * darkHeadroom;', frag)
 
+    @requires_repo_files('research/chara_tex_flake/chara_tex_flake_evidence.json')
     def test_template_declares_all_source_material_float_and_color_names(self):
-        if not EVIDENCE.is_file():
-            self.skipTest('CharaTexFlake evidence not present')
         with open(EVIDENCE, encoding='utf-8') as fh:
             mat = json.load(fh)['materials'][0]
         shader = (TEMPLATES / 'Cygames_CharaTexFlake.shader').read_text()

@@ -6,9 +6,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / 'tools/character_pipeline/tests/fixtures'
-sys.path.insert(0, str(ROOT / 'tools/character_pipeline/src'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _test_support import (ROOT, FIXTURES_DIR, SRC_DIR, TMP_ROOT, TEMPLATES_ROOT, PIPELINE_DIR, PIPELINE_REL, REPO_ROOT, requires_fixtures)
+FIXTURES = FIXTURES_DIR
+sys.path.insert(0, str(SRC_DIR))
 
 from character_pipeline import cli
 from character_pipeline import unity_emit as UE
@@ -40,7 +41,7 @@ class CSharpTemplateTokenTests(unittest.TestCase):
         }
 
     def test_profile_tokens_match_golden_standard_and_hq_only_cs_bytes(self):
-        base = ROOT / 'tools/character_pipeline/templates/cs'
+        base = TEMPLATES_ROOT / 'cs'
         cfg = {'names': {'asset_prefix': 'AbeNana', 'builder_class': 'AbeNanaSceneBuilder'}}
         expected = {
             ('CharacterMaterialSlotMap.cs.tmpl', 'standard'): '6356156a4980bc9513bac305395f6c37912eae242a71ba191003a3d21a18abbb',
@@ -68,7 +69,7 @@ class CSharpTemplateTokenTests(unittest.TestCase):
 
     def test_missing_profile_tokens_fail_clearly_for_hq_only(self):
         cfg = {'names': {'asset_prefix': 'X', 'builder_class': 'XSceneBuilder'}}
-        with tempfile.TemporaryDirectory(prefix='p27_tok_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p27_tok_') as td:
             p = Path(td) / 'old.cs.tmpl'
             p.write_text('namespace __NAMESPACE__ {}\n')
             raw = p.read_text().replace('__NAMESPACE__', 'Ns')
@@ -98,7 +99,7 @@ class ExceptionExitCodeTests(unittest.TestCase):
         self.assertEqual(cli_exit_code(RuntimeError('unexpected')), 1)
 
     def test_cli_exit_codes_for_config_pipeline_shared_and_add_errors(self):
-        with tempfile.TemporaryDirectory(prefix='p27_cli_', dir='/tmp/opencode') as td:
+        with tempfile.TemporaryDirectory(prefix='p27_cli_') as td:
             td = Path(td)
             bad_cfg = td / 'bad.json'
             bad_cfg.write_text('{')
