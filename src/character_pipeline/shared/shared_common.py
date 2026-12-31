@@ -15,6 +15,9 @@ SHARED_NAMESPACE = 'CharacterPipeline'
 SHARED_CODE_ROOT = 'Assets/CharacterPipeline'
 SHARED_PAYLOAD_VERSION = 'm14-shared-v1'
 PREFAB_LAYOUT_VERSION = 2
+UNITY_AVATAR_SETUP_VERSION = '1.1.0'
+UNITY_AVATAR_SETUP_CODE_DIR = f'{SHARED_CODE_ROOT}/Editor/UnityAvatarSetup'
+SHARED_FEATURES = ('unity_avatar_setup',)
 CANDIDATE_WORK_PROFILE = WORK_PROFILE_CANDIDATE_ASSETS
 CANDIDATE_WORK_STAGES = ('01_discovery', '02_analysis', '03_geometry', '04_materials', '05_animation')
 WORK_CACHE_SCHEMA_VERSION = 3
@@ -29,8 +32,8 @@ UPGRADE_BACKUP_DIR = 'Pipeline/backups'
 STAGING_DIR = 'Pipeline/staging'
 DEFAULT_SHARED_TEMPLATES = resource_path('templates')
 
-UNITY_IGNORED_DIRS = {'Library', 'Temp', 'Logs', 'UserSettings', 'obj', '.git', 'MemoryCaptures', 'Recordings', '.vs'}
-UNITY_IGNORED_FILES = {'*.csproj', '*.sln', '*.user'}
+UNITY_IGNORED_DIRS = {'Library', 'Temp', 'Logs', 'UserSettings', 'obj', '.git', 'MemoryCaptures', 'Recordings', '.vs', '.vscode', '.idea'}
+UNITY_IGNORED_FILES = {'*.csproj', '*.sln', '*.user', '*.suo'}
 FOLDER_META_KIND = 'folder_meta'
 STATUS_VALUES = ('PASSED', 'FAILED', 'DISABLED', 'NOT_APPLICABLE', 'NOT_TESTED')
 

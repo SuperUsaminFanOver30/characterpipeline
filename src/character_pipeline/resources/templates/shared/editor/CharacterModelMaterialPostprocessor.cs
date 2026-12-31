@@ -22,6 +22,7 @@ namespace CharacterPipeline.EditorTools
             if (variant == null) return;
             ModelImporter importer = assetImporter as ModelImporter;
             if (importer == null) return;
+            CharacterModelImportSettings.ApplyVRChatAvatarImportSettings(importer);
             CharacterMaterialSlotMappingFile mapping = CharacterMaterialMapping.LoadForCostume(costumeId);
             CharacterVariantMapping variantMapping = CharacterMaterialMapping.FindVariant(mapping, variant);
             if (variantMapping == null || variantMapping.slots == null)

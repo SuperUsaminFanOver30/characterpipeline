@@ -1,11 +1,26 @@
 """Shared project snapshot, drift detection and collision registry."""
 from __future__ import annotations
 
+import fnmatch
 import json
 from pathlib import Path
 
 from character_pipeline.core.util import sha256_file
-from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, STAGING_DIR, UNITY_IGNORED_DIRS, SharedProjectError, _extract_guid, _is_folder_meta, _project_path, _require_initialized
+from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, STAGING_DIR, UNITY_IGNORED_DIRS, UNITY_IGNORED_FILES, SharedProjectError, _extract_guid, _is_folder_meta, _project_path, _require_initialized
+from character_pipeline.shared.shared_avatar_setup import is_avatar_setup_config_path
+
+
+def _is_unity_character_artifact(rel: str) -> bool:
+    """Unity/VRChat-owned character assets whose bytes may change on import/save."""
+    return rel.startswith('Assets/Characters/') and (rel.endswith('.prefab') or rel.endswith('.fbx.meta'))
+
+
+def _is_unity_character_material(rel: str) -> bool:
+    return rel.startswith('Assets/Characters/') and rel.endswith('.mat')
+
+
+def _is_generated_avatar_setup_report(rel: str) -> bool:
+    return rel.startswith('Reports/avatar_setup/')
 
 class ProjectSnapshot:
     """Single-walk index of a shared project with lazy hash/text/guid caches.
@@ -28,6 +43,10 @@ class ProjectSnapshot:
                 rel = p.relative_to(self.project).as_posix()
                 parts = rel.split('/')
                 if parts and parts[0] in UNITY_IGNORED_DIRS:
+                    continue
+                if any(fnmatch.fnmatch(p.name, pattern) for pattern in UNITY_IGNORED_FILES):
+                    continue
+                if _is_generated_avatar_setup_report(rel):
                     continue
                 self._paths[rel] = p
         self._sorted = sorted(self._paths)
@@ -125,6 +144,19 @@ def _read_migrations(project: Path, *, snapshot: ProjectSnapshot | None = None) 
         out[m['costume_id']] = m
     return out
 
+def _is_vrchat_package_path(rel: str) -> bool:
+    """VRChat Creator Companion / VPM managed package files."""
+    if rel.startswith('Packages/'):
+        rest = rel[len('Packages/'):]
+        if rest.startswith('com.vrchat'):
+            return True
+        return rest in ('manifest.json', 'vpm-manifest.json', 'vpm-lock.json', '.gitignore')
+    for prefix in ('Assets/VRCSDK/', 'Assets/VRChatExamples/', 'Assets/Plugins/VRCSDK/'):
+        if rel.startswith(prefix):
+            return True
+    return rel in ('Assets/VRCSDK', 'Assets/VRChatExamples', 'Assets/Plugins/VRCSDK')
+
+
 def _classify_forbidden(rel: str, *, guid_changed=False) -> str:
     if guid_changed:
         return 'guid'
@@ -169,16 +201,32 @@ def check_project_drift(project: Path, *, snapshot: ProjectSnapshot | None = Non
             if cur_sha == exp['sha256']:
                 continue
             # Modified tracked file.
+            if rel.endswith('.meta') and exp.get('guid') and guid != exp.get('guid'):
+                forbidden.append({'path': rel, 'category': 'guid',
+                                  'detail': f"GUID changed {exp.get('guid')} -> {guid}"})
+                continue
             if rel.startswith('ProjectSettings/') or rel == 'Packages/packages-lock.json':
                 allowed.append({'path': rel, 'category': 'projectsettings' if rel.startswith('ProjectSettings/') else 'packages_lock',
                                 'detail': 'expected Unity rewrite allowed'})
                 continue
+            if _is_unity_character_artifact(rel):
+                allowed.append({'path': rel, 'category': 'prefab_asset' if rel.endswith('.prefab') else 'fbx_import_settings',
+                                'detail': 'Unity/VRChat avatar asset change allowed'})
+                continue
+            if _is_unity_character_material(rel):
+                allowed.append({'path': rel, 'category': 'unity_material',
+                                'detail': 'Unity/VRChat material asset change allowed'})
+                continue
+            if _is_vrchat_package_path(rel):
+                allowed.append({'path': rel, 'category': 'vrchat_package',
+                                'detail': 'VRChat/VPM package file change allowed'})
+                continue
+            if is_avatar_setup_config_path(rel):
+                allowed.append({'path': rel, 'category': 'avatar_setup_config',
+                                'detail': 'user-editable Avatar Setup config change allowed'})
+                continue
             if is_folder_meta:
-                if exp.get('guid') and guid != exp.get('guid'):
-                    forbidden.append({'path': rel, 'category': 'guid',
-                                      'detail': f"GUID changed {exp.get('guid')} -> {guid}"})
-                else:
-                    allowed.append({'path': rel, 'category': 'folder_meta', 'detail': 'folder .meta rewrite allowed'})
+                allowed.append({'path': rel, 'category': 'folder_meta', 'detail': 'folder .meta rewrite allowed'})
                 continue
             if exp.get('kind') == 'debug_scene':
                 if exp.get('guid') and rel.endswith('.meta'):
@@ -187,18 +235,25 @@ def check_project_drift(project: Path, *, snapshot: ProjectSnapshot | None = Non
                     allowed.append({'path': rel, 'category': 'debug_scene',
                                     'detail': 're-saved debug scene allowed'})
                 continue
-            # Any GUID change on .meta is forbidden, even if other metadata changed.
-            if rel.endswith('.meta') and exp.get('guid') and guid != exp.get('guid'):
-                forbidden.append({'path': rel, 'category': 'guid',
-                                  'detail': f"GUID changed {exp.get('guid')} -> {guid}"})
-            else:
-                forbidden.append({'path': rel, 'category': _classify_forbidden(rel),
-                                  'detail': f'modified tracked file ({exp["sha256"][:12]} -> {cur_sha[:12]})'})
+            forbidden.append({'path': rel, 'category': _classify_forbidden(rel),
+                              'detail': f'modified tracked file ({exp["sha256"][:12]} -> {cur_sha[:12]})'})
         else:
             # Untracked/current new file.
             if rel.startswith('ProjectSettings/') or rel == 'Packages/packages-lock.json':
                 allowed.append({'path': rel, 'category': 'projectsettings' if rel.startswith('ProjectSettings/') else 'packages_lock',
                                 'detail': 'expected Unity file allowed'})
+                continue
+            if _is_vrchat_package_path(rel):
+                allowed.append({'path': rel, 'category': 'vrchat_package',
+                                'detail': 'VRChat/VPM package file addition allowed'})
+                continue
+            if rel.startswith('Packages/'):
+                allowed.append({'path': rel, 'category': 'unity_package',
+                                'detail': 'untracked Unity package-manager file addition allowed'})
+                continue
+            if is_avatar_setup_config_path(rel):
+                allowed.append({'path': rel, 'category': 'avatar_setup_config',
+                                'detail': 'user Avatar Setup config file allowed'})
                 continue
             if is_folder_meta:
                 allowed.append({'path': rel, 'category': 'folder_meta_added',
@@ -223,6 +278,14 @@ def check_project_drift(project: Path, *, snapshot: ProjectSnapshot | None = Non
             continue
         if rel == 'Packages/packages-lock.json':
             allowed.append({'path': rel, 'category': 'packages_lock', 'detail': 'packages-lock changed by Unity allowed'})
+            continue
+        if _is_vrchat_package_path(rel):
+            allowed.append({'path': rel, 'category': 'vrchat_package',
+                            'detail': 'VRChat/VPM package file removal allowed'})
+            continue
+        if is_avatar_setup_config_path(rel):
+            allowed.append({'path': rel, 'category': 'avatar_setup_config',
+                            'detail': 'user-removed Avatar Setup config allowed'})
             continue
         forbidden.append({'path': rel, 'category': _classify_forbidden(rel), 'detail': 'tracked file missing'})
     return {

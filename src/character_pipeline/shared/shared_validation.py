@@ -8,9 +8,10 @@ from pathlib import Path
 
 from character_pipeline.configuration.config import load_config
 from character_pipeline.core.util import ROOT, compile_forbidden_token_matcher, json_hash, read_json, sha256_file, workspace_root, write_json, templates_root
-from character_pipeline.shared.shared_common import FOLDER_META_KIND, PREFAB_LAYOUT_VERSION, SHARED_CODE_ROOT, STATUS_VALUES, VALIDATION_REPORT, _is_folder_meta, _project_path, _require_initialized
+from character_pipeline.shared.shared_common import FOLDER_META_KIND, PREFAB_LAYOUT_VERSION, SHARED_CODE_ROOT, STATUS_VALUES, UNITY_AVATAR_SETUP_VERSION, VALIDATION_REPORT, _is_folder_meta, _project_path, _require_initialized
+from character_pipeline.shared.shared_avatar_setup import AVATAR_SETUP_CONFIG_KIND, is_avatar_setup_config_path
 from character_pipeline.shared.shared_manifests import _shared_payload_digest
-from character_pipeline.shared.shared_snapshot import ProjectSnapshot, _all_meta_guids, _drift_error_message, _read_manifests, _read_migrations, _resources_keys, check_project_drift
+from character_pipeline.shared.shared_snapshot import ProjectSnapshot, _all_meta_guids, _drift_error_message, _is_unity_character_artifact, _is_unity_character_material, _read_manifests, _read_migrations, _resources_keys, check_project_drift
 
 def _check_status(name: str, ok: bool, details=None):
     return {'name': name, 'status': 'PASSED' if ok else 'FAILED', 'details': details or {}}
@@ -126,6 +127,31 @@ def validate_shared_project(project, *, costume_id: str | None = None, write_rep
         for token in ('RunBatch', 'RunFromMenu', 'DISABLED', 'NOT_APPLICABLE', 'NOT_TESTED', 'EditorBuildSettings.scenes'):
             if token not in vt:
                 layout_problems.append(f'shared validator missing {token}')
+    if 'unity_avatar_setup' in (shared_manifest.get('shared_features') or []):
+        setup_dir = f'{SHARED_CODE_ROOT}/Editor/UnityAvatarSetup'
+        for name in ('AvatarSetupConfig.cs', 'AvatarSetupReport.cs', 'HumanoidBoneMapper.cs',
+                     'HumanoidAvatarConfigurator.cs', 'VRChatSdkAdapter.cs',
+                     'VRChatAvatarDescriptorConfigurator.cs', 'AvatarSetupAutomation.cs',
+                     'AvatarSetupContextMenus.cs', 'AvatarSetupSelfTests.cs'):
+            rel = f'{setup_dir}/{name}'
+            if not snap.exists(rel):
+                layout_problems.append(f'missing shared Unity Avatar Setup file {name}')
+                continue
+            txt = snap.text(rel)
+            if 'namespace UnityAvatarSetup.Editor' not in txt:
+                layout_problems.append(f'Unity Avatar Setup namespace mismatch: {name}')
+        for shared_name in ('CharacterAvatarSetupBridge.cs', 'CharacterModelImportSettings.cs',
+                            'CharacterVRChatPipelineManager.cs'):
+            rel_bridge = f'{SHARED_CODE_ROOT}/Editor/{shared_name}'
+            if not snap.exists(rel_bridge):
+                layout_problems.append(f'missing shared {shared_name}')
+            elif shared_name != 'CharacterAvatarSetupBridge.cs':
+                txt_bridge = snap.text(rel_bridge)
+                if 'namespace CharacterPipeline.EditorTools' not in txt_bridge:
+                    layout_problems.append(f'shared namespace mismatch: {shared_name}')
+        expected_setup_version = UNITY_AVATAR_SETUP_VERSION
+        if shared_manifest.get('unity_avatar_setup_version') != expected_setup_version:
+            layout_problems.append(f"unexpected unity_avatar_setup_version {shared_manifest.get('unity_avatar_setup_version')!r}")
     for rel in snap.paths():
         if not rel.endswith('.cs'):
             continue
@@ -284,9 +310,15 @@ def validate_shared_project(project, *, costume_id: str | None = None, write_rep
             if not snap.exists(rel):
                 if kind == FOLDER_META_KIND:
                     continue
+                if kind == AVATAR_SETUP_CONFIG_KIND or is_avatar_setup_config_path(rel):
+                    continue
                 c_issues.append(f'missing file {rel}')
                 continue
             if kind in (FOLDER_META_KIND, 'debug_scene'):
+                continue
+            if kind == AVATAR_SETUP_CONFIG_KIND or is_avatar_setup_config_path(rel):
+                continue
+            if _is_unity_character_artifact(rel) or _is_unity_character_material(rel):
                 continue
             if snap.sha256(rel) != rec.get('sha256'):
                 c_issues.append(f'unexpected modified file {rel}')
@@ -299,6 +331,8 @@ def validate_shared_project(project, *, costume_id: str | None = None, write_rep
             if rel in known:
                 continue
             if _is_folder_meta(project, rel):
+                continue
+            if is_avatar_setup_config_path(rel):
                 continue
             c_issues.append(f'unexpected unowned file {rel}')
         # Base-disabled must have no Base manifest files
@@ -335,6 +369,23 @@ def validate_shared_project(project, *, costume_id: str | None = None, write_rep
                 prefab_rel = vm.get('prefabAssetPath')
                 if not prefab_rel or not snap.exists(prefab_rel):
                     c_issues.append(f'missing prefab {label}: {prefab_rel}')
+                if m.get('avatar_setup_configs') is not None or m.get('unity_avatar_setup_version'):
+                    setup_key = 'hq' if label == 'HQ' else 'base'
+                    setup_rel = (m.get('avatar_setup_configs') or {}).get(setup_key)
+                    if not setup_rel:
+                        c_issues.append(f'missing avatar_setup_configs entry for {label}')
+                    elif not snap.exists(setup_rel):
+                        c_issues.append(f'missing Avatar Setup config {label}: {setup_rel}')
+                    else:
+                        try:
+                            setup_obj = json.loads(snap.text(setup_rel))
+                            if setup_obj.get('source_fbx_path') != model_rel:
+                                c_issues.append(f'Avatar Setup config source_fbx_path mismatch {label}')
+                            target = setup_obj.get('target') or {}
+                            if target.get('prefab_path') != prefab_rel:
+                                c_issues.append(f'Avatar Setup config prefab_path mismatch {label}')
+                        except Exception as exc:
+                            c_issues.append(f'invalid Avatar Setup config {label}: {exc}')
                 scene_rel = f'{folder}/Debug/Scenes/{mid}_{label}_Debug.unity'
                 if not snap.exists(scene_rel):
                     c_issues.append(f'missing debug scene {label}: {scene_rel}')

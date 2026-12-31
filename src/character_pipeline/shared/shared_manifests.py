@@ -8,6 +8,51 @@ from character_pipeline.add.unity_emit import CGINC_META, CS_META, FOLDER_META, 
 from character_pipeline.core.util import ROOT, json_hash, read_json, resolve_config_path, resolve_user_path, stable_guid, write_text
 from character_pipeline.shared.shared_common import DEFAULT_SHARED_TEMPLATES, SHARED_CODE_ROOT, SHARED_MANIFEST, SHARED_NAMESPACE, SHARED_PAYLOAD_VERSION, SharedProjectError, _fail, _sha_bytes
 
+VRCHAT_UNITY_DEPENDENCIES = {
+    'com.unity.ide.vscode': '1.2.5',
+    'com.unity.inputsystem': '1.7.0',
+    'com.unity.test-framework': '1.1.29',
+    'com.unity.textmeshpro': '2.1.6',
+    'com.unity.timeline': '1.7.5',
+    'com.unity.ugui': '1.0.0',
+    'com.unity.modules.ai': '1.0.0',
+    'com.unity.modules.androidjni': '1.0.0',
+    'com.unity.modules.animation': '1.0.0',
+    'com.unity.modules.assetbundle': '1.0.0',
+    'com.unity.modules.audio': '1.0.0',
+    'com.unity.modules.cloth': '1.0.0',
+    'com.unity.modules.director': '1.0.0',
+    'com.unity.modules.imageconversion': '1.0.0',
+    'com.unity.modules.imgui': '1.0.0',
+    'com.unity.modules.jsonserialize': '1.0.0',
+    'com.unity.modules.particlesystem': '1.0.0',
+    'com.unity.modules.physics': '1.0.0',
+    'com.unity.modules.physics2d': '1.0.0',
+    'com.unity.modules.screencapture': '1.0.0',
+    'com.unity.modules.terrain': '1.0.0',
+    'com.unity.modules.terrainphysics': '1.0.0',
+    'com.unity.modules.tilemap': '1.0.0',
+    'com.unity.modules.ui': '1.0.0',
+    'com.unity.modules.uielements': '1.0.0',
+    'com.unity.modules.umbra': '1.0.0',
+    'com.unity.modules.unityanalytics': '1.0.0',
+    'com.unity.modules.unitywebrequest': '1.0.0',
+    'com.unity.modules.unitywebrequestassetbundle': '1.0.0',
+    'com.unity.modules.unitywebrequestaudio': '1.0.0',
+    'com.unity.modules.unitywebrequesttexture': '1.0.0',
+    'com.unity.modules.unitywebrequestwww': '1.0.0',
+    'com.unity.modules.vehicles': '1.0.0',
+    'com.unity.modules.video': '1.0.0',
+    'com.unity.modules.vr': '1.0.0',
+    'com.unity.modules.wind': '1.0.0',
+    'com.unity.modules.xr': '1.0.0',
+}
+
+
+def missing_vrchat_unity_dependencies(manifest: dict | None) -> list[str]:
+    deps = (manifest or {}).get('dependencies') or {}
+    return sorted(name for name in VRCHAT_UNITY_DEPENDENCIES if name not in deps)
+
 def shared_costume_id(cfg: dict) -> str:
     # The schema has no shared_id override keys; the ID is always derived from
     # character/costume slugs (stable when Base is toggled) to keep ownership explicit.
@@ -70,6 +115,47 @@ def folder_guid(costume_id: str | None, rel: str) -> str:
     seed = 'm14-shared-folder:v1' if costume_id is None else f'm14-shared:{costume_id}:folder:v1'
     return stable_guid(seed, rel)
 
+_AVATAR_SETUP_REQUIRED_FILES = (
+    'AvatarSetupConfig.cs', 'AvatarSetupReport.cs', 'HumanoidBoneMapper.cs',
+    'HumanoidAvatarConfigurator.cs', 'VRChatSdkAdapter.cs',
+    'VRChatAvatarDescriptorConfigurator.cs', 'AvatarSetupAutomation.cs',
+    'AvatarSetupContextMenus.cs', 'AvatarSetupSelfTests.cs',
+)
+
+
+def _is_complete_avatar_setup_dir(path: Path) -> bool:
+    return path.is_dir() and all((path / name).is_file() for name in _AVATAR_SETUP_REQUIRED_FILES)
+
+
+def _resolve_avatar_setup_source(shared_src: Path) -> Path | None:
+    candidates = []
+    seen = set()
+
+    def add_candidate(path: Path):
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        key = str(resolved).casefold()
+        if key not in seen:
+            seen.add(key)
+            candidates.append(resolved)
+
+    packaged = shared_src / 'avatar_setup'
+    add_candidate(packaged)
+    bases = [ROOT] + list(Path(__file__).resolve().parents)
+    for base in bases:
+        add_candidate(base / 'tools' / 'unity_avatar_setup' / 'Editor')
+        add_candidate(base / 'tools' / 'character_pipeline' / 'src' / 'character_pipeline'
+                      / 'resources' / 'templates' / 'shared' / 'avatar_setup')
+        add_candidate(base / 'tools' / 'character_pipeline' / 'resources' / 'templates'
+                      / 'shared' / 'avatar_setup')
+    for candidate in candidates:
+        if _is_complete_avatar_setup_dir(candidate):
+            return candidate
+    return None
+
+
 def build_shared_payload(templates_root: Path | None = None) -> tuple[dict, dict]:
     """Return (files rel -> {content bytes, kind}, manifest shared_payload entries)."""
     if templates_root is None:
@@ -105,6 +191,19 @@ def build_shared_payload(templates_root: Path | None = None) -> tuple[dict, dict
             if p.name == 'CharacterPrototypeController.cs':
                 content = render_shared_controller_cs(content)
             add(f'{rel_dir}/{p.name}', content, kind, meta_tmpl=CS_META)
+    avatar_setup_src = _resolve_avatar_setup_source(shared_src)
+    if avatar_setup_src is not None:
+        avatar_setup_entries = [(p.name, p.read_text(encoding='utf-8'))
+                                for p in sorted(avatar_setup_src.glob('*.cs'))]
+    else:
+        from character_pipeline.shared.avatar_setup_embedded import load_embedded_avatar_setup_files
+        embedded = load_embedded_avatar_setup_files()
+        missing = [name for name in _AVATAR_SETUP_REQUIRED_FILES if not embedded.get(name)]
+        if missing:
+            _fail(f'shared Unity Avatar Setup templates missing from resources and embedded fallback: {missing}')
+        avatar_setup_entries = sorted(embedded.items())
+    for name, content in avatar_setup_entries:
+        add(f'{SHARED_CODE_ROOT}/Editor/UnityAvatarSetup/{name}', content, 'editor_code', meta_tmpl=CS_META)
     shaders_src = root / 'shaders'
     if not shaders_src.is_dir():
         _fail(f'shared shader templates missing: {shaders_src}')

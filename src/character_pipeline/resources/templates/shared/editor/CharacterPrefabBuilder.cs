@@ -75,6 +75,7 @@ namespace CharacterPipeline.EditorTools
                         }
                         else
                         {
+                            CharacterModelImportSettings.EnforceForFbx(entry.fbxAssetPath, true);
                             AssetDatabase.ImportAsset(entry.fbxAssetPath, ImportAssetOptions.ForceUpdate);
                             GameObject model = AssetDatabase.LoadAssetAtPath<GameObject>(entry.fbxAssetPath);
                             if (model == null)

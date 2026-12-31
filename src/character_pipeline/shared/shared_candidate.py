@@ -14,8 +14,9 @@ from pathlib import Path
 from character_pipeline.configuration.config import find_unresolved_human_review
 from character_pipeline.add.unity_emit import CS_META, DEFAULT_META, FOLDER_META, NATIVE_META, PREFAB_META, TEXT_META, remap_material_guid_refs, render_fbx_meta, render_prefab_yaml
 from character_pipeline.core.util import ROOT, ensure_workspace, read_json, sha256_file, workspace_root, write_bytes_atomic, write_text, resource_text, path_for_io, extended_path, remove_tree
-from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, PREFAB_LAYOUT_VERSION, SHARED_CODE_ROOT, SHARED_NAMESPACE, SharedProjectError, _extract_guid, _fail, _sha_bytes
+from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, PREFAB_LAYOUT_VERSION, SHARED_CODE_ROOT, SHARED_NAMESPACE, UNITY_AVATAR_SETUP_VERSION, SharedProjectError, _extract_guid, _fail, _sha_bytes
 from character_pipeline.shared.shared_manifests import costume_guid
+from character_pipeline.shared.shared_avatar_setup import AVATAR_SETUP_CONFIG_KIND, avatar_setup_config_rel, build_avatar_setup_config
 
 def _write_with_meta(files: dict, rel: str, content, *, kind: str, meta_tmpl: str, variant=None):
     data = content.encode('utf-8') if isinstance(content, str) else bytes(content)
@@ -350,6 +351,7 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
     scene_template = resource_text('templates/unity/PrototypeScene.unity.tmpl')
     geo_report = read_json(s3 / 'geometry.json')
     materials_by_variant = {}
+    avatar_setup_configs = {}
     for vm in mapping_variants:
         label = vm['variant']
         variant_key = 'hq' if label == 'HQ' else 'base'
@@ -372,6 +374,13 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         files[prefab_rel] = {'content': prefab_txt.encode('utf-8'), 'kind': 'prefab', 'variant': variant_key}
         files[prefab_rel + '.meta'] = {'content': PREFAB_META.format(guid=pg).encode('utf-8'), 'kind': 'meta',
                                        'variant': variant_key, 'asset_kind': 'prefab', 'guid': pg, 'guid_override': pg}
+        # Avatar Setup sidecar config (matched by source_fbx_path / prefab_path in context menus and batch CLI)
+        setup_rel = avatar_setup_config_rel(cid, label)
+        setup_cfg = build_avatar_setup_config(cid, label, fbx_rel, prefab_rel)
+        _write_with_meta(files, setup_rel, json.dumps(setup_cfg, indent=2, sort_keys=True) + '\n',
+                         kind=AVATAR_SETUP_CONFIG_KIND, meta_tmpl=TEXT_META, variant=variant_key)
+        files[setup_rel + '.meta']['guid_override'] = costume_guid(cid, setup_rel)
+        avatar_setup_configs[variant_key] = setup_rel
         # Debug scene (never added to EditorBuildSettings)
         scene_rel = f'Assets/Characters/{cid}/Debug/Scenes/{cid}_{label}_Debug.unity'
         scene_guid = costume_guid(cid, scene_rel)
@@ -419,6 +428,8 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         'shared_payload_digest': shared_manifest.get('shared_payload_digest'),
         'prefab_layout_version': PREFAB_LAYOUT_VERSION,
         'prefab_build_authority': 'unity_editor',
+        'unity_avatar_setup_version': UNITY_AVATAR_SETUP_VERSION,
+        'avatar_setup_configs': avatar_setup_configs,
     }
     _write_with_meta(files, prov_rel, json.dumps(prov_obj, indent=2, sort_keys=True) + '\n',
                      kind='provenance', meta_tmpl=TEXT_META)
@@ -505,6 +516,8 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         'animation_clip_count': animation_manifest.get('clip_count'),
         'prefab_layout_version': PREFAB_LAYOUT_VERSION,
         'prefab_build_authority': 'unity_editor',
+        'unity_avatar_setup_version': UNITY_AVATAR_SETUP_VERSION,
+        'avatar_setup_configs': avatar_setup_configs,
     }
     return {'candidate': candidate, 'files': files, 'staging_dir': staging_dir}
 

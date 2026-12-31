@@ -240,6 +240,23 @@ def cmd_shared_prefab_migrate(args):
     return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
 
 
+def cmd_shared_avatar_setup(args):
+    try:
+        from character_pipeline.shared.shared_project import shared_avatar_setup
+        rep = shared_avatar_setup(
+            _user_path(args.project) if args.project else None,
+            action=args.action,
+            unity=_user_path(args.unity) if getattr(args, 'unity', None) else None,
+            timeout=getattr(args, 'timeout', 1800),
+            force=bool(getattr(args, 'force', False)),
+            workspace=args.workspace,
+        )
+    except Exception as exc:
+        return _report_failure('shared-avatar-setup', exc)
+    _print_json(rep)
+    return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
+
+
 def _rel_display(path):
     p = Path(path)
     try:
@@ -529,6 +546,7 @@ _MANUAL_COMMAND_NAMES = frozenset({
     'discover', 'plan', 'batch', 'validate', 'init-config', 'run',
     'shared-init', 'shared-sync', 'shared-plan', 'shared-remove',
     'shared-validate', 'shared-upgrade', 'shared-prefab-migrate',
+    'shared-avatar-setup',
 })
 
 
@@ -627,6 +645,16 @@ def _add_manual_commands(sub):
     sp.add_argument('--unity', help='Unity Editor executable required for --apply')
     sp.add_argument('--timeout', type=int, default=1800)
     sp.set_defaults(func=cmd_shared_prefab_migrate)
+    sp = sub.add_parser('shared-avatar-setup', help='plan or run Unity Avatar Setup (Humanoid + VRChat descriptor) for shared costumes')
+    sp.add_argument('--project'); _add_workspace_option(sp)
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument('--plan', dest='action', action='store_const', const='plan')
+    g.add_argument('--apply', dest='action', action='store_const', const='apply')
+    sp.set_defaults(action='plan')
+    sp.add_argument('--unity', help='Unity Editor executable required for --apply')
+    sp.add_argument('--force', action='store_true', help='re-run Unity Avatar Setup even when already marked configured')
+    sp.add_argument('--timeout', type=int, default=1800)
+    sp.set_defaults(func=cmd_shared_avatar_setup)
 
 
 def build_parser():

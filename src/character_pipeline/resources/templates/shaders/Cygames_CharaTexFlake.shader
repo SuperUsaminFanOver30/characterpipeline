@@ -167,14 +167,6 @@ Shader "Cygames/3DLive/Chara/CharaTexFlake"
             float4 _lumCurveCtrlPt2;
             float4 _lumCurveCtrlPt3;
             float4 _lumCurveCtrlPt4;
-            fixed4 _RimColor;
-            fixed4 _RimColorMulti;
-            float _RimPower;
-            float _RimRate;
-            float _RimShadow;
-            float _RimNormalAdjust;
-            float _EnvRate;
-            float _EnvBias;
 
             struct flake_appdata
             {

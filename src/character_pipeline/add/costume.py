@@ -389,7 +389,11 @@ def _preflight_shared(target: Path, cfg: dict, shared_id: str, variants: dict, *
     if initialized:
         drift = check_project_drift(target)
         if drift['forbidden_changes']:
-            blockers.append(_blocker('PROJECT_DRIFT', path=str(target), forbidden_changes=drift['forbidden_changes']))
+            sample = ', '.join(f"[{f.get('category')}] {f.get('path')}" for f in drift['forbidden_changes'][:8])
+            if len(drift['forbidden_changes']) > 8:
+                sample += f" (+{len(drift['forbidden_changes']) - 8} more)"
+            blockers.append(_blocker('PROJECT_DRIFT', path=str(target), detail=sample,
+                                     forbidden_changes=drift['forbidden_changes']))
         manifests = _read_manifests(target)
         if shared_id in manifests and not overwrite:
             blockers.append(_blocker('OVERWRITE_REQUIRED', path=f'Assets/Characters/{shared_id}',
@@ -496,7 +500,10 @@ def add_costume(source, *, project=None, export_to=None, enable_base=False, dry_
             _fail(f'non-empty export target is not a recognizable Unity project (missing Assets/): {target}')
     else:
         if target.exists() and any(target.iterdir()) and not (target / 'Pipeline/shared_project.json').is_file():
-            _fail(f'non-empty --project target is not an initialized shared project: {target}')
+            existing = sorted(p.name for p in target.iterdir())[:8]
+            _fail(f'non-empty --project target is not an initialized shared project: {target} '
+                  f'(existing entries: {existing}; if this is a leftover partial shared-init from a previous failed run, '
+                  'remove that directory and retry)')
     pipeline_info = detect_render_pipeline(target) if target.exists() else {'pipeline': 'built-in', 'evidence': ['new target']}
     blockers = []
     warnings = []
@@ -660,7 +667,15 @@ def add_costume(source, *, project=None, export_to=None, enable_base=False, dry_
                         'decisions': decisions, 'blockers': blockers, 'warnings': warnings,
                         'pipeline': pipeline_info, 'no_writes_performed': True,
                         'unity_checks': 'NOT_TESTED', 'visual_checks': 'NOT_TESTED'}
-            raise M15Error('add blocked: ' + '; '.join(b.get('code', '') + ':' + str(b.get('path') or b.get('key') or b.get('detail') or '') for b in blockers),
+            parts = []
+            for b in blockers:
+                primary = str(b.get('path') or b.get('key') or b.get('detail') or '')
+                detail = str(b.get('detail') or '')
+                text = b.get('code', '') + ':' + primary
+                if detail and detail != primary:
+                    text += ' (' + detail + ')'
+                parts.append(text)
+            raise M15Error('add blocked: ' + '; '.join(parts),
                            blockers=blockers, details={'decisions': decisions})
         if dry_run:
             return {'status': 'PLAN', 'operation': 'add', 'mode': mode, 'dry_run': True,
