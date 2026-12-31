@@ -205,10 +205,17 @@ class M14SharedProjectTests(unittest.TestCase):
             self.assertEqual(readd['status'], 'PASSED')
             self.assertEqual(readd['validation']['status'], 'PASSED')
             for rel, rec in manifest['files'].items():
+                if rel.endswith('/PROVENANCE.json'):
+                    continue
                 self.assertIn(rel, after_readd, rel)
                 self.assertEqual(after_readd[rel], rec['sha256'], rel)
-            self.assertEqual(json.loads((proj / f'Pipeline/costumes/{cid}.json').read_text())['files'],
-                             manifest['files'])
+            readd_manifest = json.loads((proj / f'Pipeline/costumes/{cid}.json').read_text())
+            self.assertEqual(readd_manifest['prefab_layout_version'], 2)
+            self.assertEqual(manifest['files'][f'Assets/Characters/{cid}/PROVENANCE.json']['sha256'] !=
+                             readd_manifest['files'][f'Assets/Characters/{cid}/PROVENANCE.json']['sha256'], True)
+            prov = json.loads((proj / f'Assets/Characters/{cid}/PROVENANCE.json').read_text())
+            self.assertEqual(prov['prefab_layout_version'], 2)
+            self.assertEqual(prov['prefab_build_authority'], 'unity_editor')
             self.assertEqual(_other_changed(before, after_readd, cid), [])
 
     def test_unity_rewrites_allowed_and_forbidden_drift_rejected_with_paths(self):
@@ -298,6 +305,99 @@ class M14SharedProjectTests(unittest.TestCase):
             for fn in calls:
                 with self.assertRaisesRegex(SharedProjectError, 'Unity project appears open.*Temp/UnityLockfile'):
                     fn()
+
+    def test_prefab_layout_version_and_explicit_unity_owned_migration(self):
+        from character_pipeline.shared.shared_project import shared_prefab_migrate
+        with tempfile.TemporaryDirectory(prefix='prefab_migrate_') as td:
+            td = Path(td)
+            proj = self._copy_project(td)
+            plan = shared_prefab_migrate(proj, action='plan')
+            self.assertEqual(plan['status'], 'PLAN')
+            self.assertEqual(plan['prefab_layout_version'], 2)
+            self.assertTrue(plan['needs_rebuild'])
+            self.assertEqual(set(plan['needs_rebuild']), set(COSTUMES))
+            self.assertFalse(plan['prefabs_modified'])
+            # Apply without Unity is refused and rewrites nothing.
+            before = _snapshot(proj)
+            with self.assertRaisesRegex(SharedProjectError, 'requires --unity'):
+                shared_prefab_migrate(proj, action='apply')
+            self.assertEqual(_snapshot(proj), before)
+            # Fake Unity: modifies prefabs, returns 0. Migration updates hashes/manifests/provenance.
+            fake_unity = td / 'fake_unity.py'
+            fake_unity.write_text(
+                "#!/usr/bin/env python3\n"
+                "import pathlib, sys\n"
+                "proj = pathlib.Path(sys.argv[sys.argv.index('-projectPath') + 1])\n"
+                "for p in sorted((proj / 'Assets/Characters').rglob('*.prefab')):\n"
+                "    p.write_text(p.read_text() + '# unity-owned-rebuild\\n')\n"
+                "sys.exit(0)\n",
+                encoding='utf-8')
+            fake_unity.chmod(0o755)
+            applied = shared_prefab_migrate(proj, action='apply', unity=fake_unity)
+            self.assertEqual(applied['status'], 'PASSED', applied)
+            self.assertTrue(applied['prefabs_modified'])
+            self.assertTrue(applied['updated_prefabs'])
+            self.assertEqual(applied['validation']['status'], 'PASSED')
+            for cid in COSTUMES:
+                m = json.loads((proj / f'Pipeline/costumes/{cid}.json').read_text())
+                self.assertEqual(m['prefab_layout_version'], 2)
+                prov = json.loads((proj / f'Assets/Characters/{cid}/PROVENANCE.json').read_text())
+                self.assertEqual(prov['prefab_layout_version'], 2)
+                self.assertEqual(prov['prefab_build_authority'], 'unity_editor')
+                for rel, rec in m['files'].items():
+                    if rel.endswith('.prefab'):
+                        self.assertEqual(_sha(proj / rel), rec['sha256'])
+                self.assertTrue(any(vm_rel.endswith('.prefab') for vm_rel in applied['updated_prefabs']))
+            shared = json.loads((proj / 'Pipeline/shared_project.json').read_text())
+            self.assertEqual(shared['prefab_layout_version'], 2)
+            current = shared_prefab_migrate(proj, action='plan')
+            self.assertEqual(current['needs_rebuild'], [])
+            self.assertFalse(current['unity_required'])
+            # Explicit failure restores prefabs/manifests and surfaces the Unity error.
+            broken_unity = td / 'broken_unity.py'
+            broken_unity.write_text(
+                "#!/usr/bin/env python3\n"
+                "import pathlib, sys\n"
+                "proj = pathlib.Path(sys.argv[sys.argv.index('-projectPath') + 1])\n"
+                "for p in sorted((proj / 'Assets/Characters').rglob('*.prefab')):\n"
+                "    p.write_text(p.read_text() + '# partial-broken-rebuild\\n')\n"
+                "sys.exit(7)\n", encoding='utf-8')
+            broken_unity.chmod(0o755)
+            # Roll back one costume to layout v1 so apply has work to do.
+            cid = COSTUMES[0]
+            mpath = proj / f'Pipeline/costumes/{cid}.json'
+            m = json.loads(mpath.read_text()); m['prefab_layout_version'] = 1; mpath.write_text(json.dumps(m, indent=2, sort_keys=True) + '\n')
+            pprov = proj / f'Assets/Characters/{cid}/PROVENANCE.json'
+            pv = json.loads(pprov.read_text()); pv['prefab_layout_version'] = 1; pprov.write_text(json.dumps(pv, indent=2, sort_keys=True) + '\n')
+            # Reconcile manifest hashes after the synthetic downgrade so drift is clean.
+            m['files'][f'Assets/Characters/{cid}/PROVENANCE.json']['sha256'] = _sha(pprov)
+            mpath.write_text(json.dumps(m, indent=2, sort_keys=True) + '\n')
+            # shared project manifest isn't hashed by itself.
+            before_fail = _snapshot(proj)
+            with self.assertRaisesRegex(SharedProjectError, 'failed with exit code 7'):
+                shared_prefab_migrate(proj, action='apply', unity=broken_unity)
+            self.assertEqual(_snapshot(proj), before_fail)
+            self.assertNotIn('partial-broken-rebuild', (proj / f'Assets/Characters/{cid}/Prefabs/{cid}_HQ.prefab').read_text())
+            self.assertNotIn('partial-broken-rebuild', (proj / f'Assets/Characters/{COSTUMES[1]}/Prefabs/{COSTUMES[1]}_HQ.prefab').read_text())
+
+    def test_shared_payload_templates_enforce_unity_prefab_root_contract(self):
+        from character_pipeline.shared.shared_project import build_shared_payload
+        files, _ = build_shared_payload()
+        builder = files['Assets/CharacterPipeline/Editor/CharacterPrefabBuilder.cs']['content'].decode('utf-8')
+        validator = files['Assets/CharacterPipeline/Editor/CharacterEditorValidator.cs']['content'].decode('utf-8')
+        for token in ('ValidatePrefabRootBinding', 'RebuildAllBatch', 'prefab_avatar_root_binding',
+                      'root.GetComponent<Animator>()', 'AssetDatabase.GetAssetPath(bound)'):
+            self.assertIn(token, builder + validator)
+        self.assertIn('prefab_avatar_root_binding', validator)
+        # New shared project manifest records the layout contract.
+        with tempfile.TemporaryDirectory(prefix='shared_init_ver_') as td:
+            new_proj = Path(td) / 'new_shared'
+            init_shared_project(new_proj)
+            manifest = json.loads((new_proj / 'Pipeline/shared_project.json').read_text())
+            self.assertEqual(manifest['prefab_layout_version'], 2)
+            self.assertEqual(manifest['prefab_build_authority'], 'unity_editor')
+            built = (new_proj / 'Assets/CharacterPipeline/Editor/CharacterPrefabBuilder.cs').read_text()
+            self.assertIn('ValidatePrefabRootBinding', built)
 
     def test_shared_upgrade_plan_apply_rollback_and_failed_validation_rollback(self):
         with tempfile.TemporaryDirectory() as td:

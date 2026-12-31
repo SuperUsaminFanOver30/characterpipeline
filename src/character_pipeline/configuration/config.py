@@ -455,11 +455,11 @@ def normalize_config(raw: dict, defaults: dict | None = None) -> dict:
     tools['unity_project_template'] = template_project
     unity['template_project'] = template_project
 
-    # Forbidden tokens have one source (validation.forbidden_tokens); unity alias follows.
+    # Forbidden tokens are optional (empty by default); one source validation.forbidden_tokens; unity alias follows.
     forbidden = _pair(validation, 'forbidden_tokens', 'validation.forbidden_tokens',
                       unity, 'forbidden_tokens', 'unity.forbidden_tokens')
     if forbidden is None:
-        _fail('validation.forbidden_tokens (single source for unity.forbidden_tokens) is required')
+        forbidden = []
     validation['forbidden_tokens'] = forbidden
     unity['forbidden_tokens'] = forbidden
 
@@ -566,6 +566,14 @@ def _validate_duplicates(data: dict):
 
 def validate_config(data: dict, *, config_path=None) -> dict:
     _check_obj(data, REQUIRED, KEYS, 'config')
+    if isinstance(data.get('validation'), dict) and isinstance(data.get('unity'), dict):
+        if 'forbidden_tokens' not in data['validation'] and 'forbidden_tokens' not in data['unity']:
+            data['validation']['forbidden_tokens'] = []
+            data['unity']['forbidden_tokens'] = []
+        elif 'forbidden_tokens' not in data['validation']:
+            data['validation']['forbidden_tokens'] = data['unity']['forbidden_tokens']
+        elif 'forbidden_tokens' not in data['unity']:
+            data['unity']['forbidden_tokens'] = data['validation']['forbidden_tokens']
     if data['schema_version'] != 1: _fail('schema_version must be 1')
     if not re.fullmatch(r'[a-z0-9_]+', data['run_name']): _fail('run_name must match [a-z0-9_]+')
     _check_obj(data['character'], CHAR_KEYS, CHAR_KEYS, 'character')

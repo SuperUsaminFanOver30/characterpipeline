@@ -8,7 +8,7 @@ from pathlib import Path
 
 from character_pipeline.configuration.config import load_config
 from character_pipeline.core.util import ROOT, compile_forbidden_token_matcher, json_hash, read_json, sha256_file, workspace_root, write_json, templates_root
-from character_pipeline.shared.shared_common import FOLDER_META_KIND, SHARED_CODE_ROOT, STATUS_VALUES, VALIDATION_REPORT, _is_folder_meta, _project_path, _require_initialized
+from character_pipeline.shared.shared_common import FOLDER_META_KIND, PREFAB_LAYOUT_VERSION, SHARED_CODE_ROOT, STATUS_VALUES, VALIDATION_REPORT, _is_folder_meta, _project_path, _require_initialized
 from character_pipeline.shared.shared_manifests import _shared_payload_digest
 from character_pipeline.shared.shared_snapshot import ProjectSnapshot, _all_meta_guids, _drift_error_message, _read_manifests, _read_migrations, _resources_keys, check_project_drift
 
@@ -428,8 +428,19 @@ def validate_shared_project(project, *, costume_id: str | None = None, write_rep
                 pv = json.loads(snap.text(prov_rel))
                 if pv.get('costume_id') != mid:
                     c_issues.append('PROVENANCE costume_id mismatch')
+                prov_plv = pv.get('prefab_layout_version', 1)
+                if isinstance(prov_plv, bool) or not isinstance(prov_plv, int) or prov_plv < 1:
+                    c_issues.append('PROVENANCE prefab_layout_version invalid')
+                elif prov_plv > PREFAB_LAYOUT_VERSION:
+                    c_issues.append(f'PROVENANCE prefab_layout_version {prov_plv} unsupported (max {PREFAB_LAYOUT_VERSION})')
             except Exception as exc:
                 c_issues.append(f'invalid PROVENANCE: {exc}')
+        manifest_plv = m.get('prefab_layout_version')
+        if manifest_plv is not None:
+            if isinstance(manifest_plv, bool) or not isinstance(manifest_plv, int) or manifest_plv < 1:
+                c_issues.append('manifest prefab_layout_version invalid')
+            elif manifest_plv > PREFAB_LAYOUT_VERSION:
+                c_issues.append(f'manifest prefab_layout_version {manifest_plv} unsupported (max {PREFAB_LAYOUT_VERSION})')
         # forbidden token scan using config when available
         try:
             if cfg_path and cfg_full.is_file():

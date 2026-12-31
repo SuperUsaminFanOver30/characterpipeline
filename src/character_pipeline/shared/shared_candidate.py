@@ -14,7 +14,7 @@ from pathlib import Path
 from character_pipeline.configuration.config import find_unresolved_human_review
 from character_pipeline.add.unity_emit import CS_META, DEFAULT_META, FOLDER_META, NATIVE_META, PREFAB_META, TEXT_META, remap_material_guid_refs, render_fbx_meta, render_prefab_yaml
 from character_pipeline.core.util import ROOT, ensure_workspace, read_json, sha256_file, workspace_root, write_bytes_atomic, write_text, resource_text, path_for_io, extended_path, remove_tree
-from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, SHARED_CODE_ROOT, SHARED_NAMESPACE, SharedProjectError, _extract_guid, _fail, _sha_bytes
+from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, PREFAB_LAYOUT_VERSION, SHARED_CODE_ROOT, SHARED_NAMESPACE, SharedProjectError, _extract_guid, _fail, _sha_bytes
 from character_pipeline.shared.shared_manifests import costume_guid
 
 def _write_with_meta(files: dict, rel: str, content, *, kind: str, meta_tmpl: str, variant=None):
@@ -417,6 +417,8 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         'variant_states': variants['variant_states'],
         'shared_namespace': SHARED_NAMESPACE,
         'shared_payload_digest': shared_manifest.get('shared_payload_digest'),
+        'prefab_layout_version': PREFAB_LAYOUT_VERSION,
+        'prefab_build_authority': 'unity_editor',
     }
     _write_with_meta(files, prov_rel, json.dumps(prov_obj, indent=2, sort_keys=True) + '\n',
                      kind='provenance', meta_tmpl=TEXT_META)
@@ -501,6 +503,8 @@ def _build_costume_candidate(cfg: dict, work_dir: Path, cid: str, variants: dict
         'resources': resources,
         'names': sorted(names_set),
         'animation_clip_count': animation_manifest.get('clip_count'),
+        'prefab_layout_version': PREFAB_LAYOUT_VERSION,
+        'prefab_build_authority': 'unity_editor',
     }
     return {'candidate': candidate, 'files': files, 'staging_dir': staging_dir}
 

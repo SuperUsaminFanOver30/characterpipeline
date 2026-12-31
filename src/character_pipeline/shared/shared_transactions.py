@@ -9,9 +9,9 @@ import shutil
 from pathlib import Path
 
 from character_pipeline.configuration.config import bundled_unity_template_project, load_config
-from character_pipeline.core.util import ROOT, ensure_workspace, read_json, resolve_user_path, sha256_file, stable_guid, workspace_root, write_json, write_text, path_for_io, extended_path, remove_tree
+from character_pipeline.core.util import ROOT, ensure_workspace, read_json, resolve_user_path, run_command, sha256_file, stable_guid, workspace_root, write_json, write_text, path_for_io, extended_path, remove_tree
 from character_pipeline.shared.shared_candidate import _atomic_copy_file, _atomic_write_bytes, _build_costume_candidate, _build_migration_record, _candidate_staging_dir, _copy_stream, _diff_file_sets, _validate_candidate_config
-from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, SHARED_CODE_ROOT, SHARED_MANIFEST, SHARED_NAMESPACE, SHARED_PAYLOAD_VERSION, STAGING_DIR, UPGRADE_BACKUP_DIR, SharedProjectError, _extract_guid, _fail, _is_folder_meta, _project_mutation_lock, _project_path, _require_initialized, _shared_state_digest, assert_not_locked
+from character_pipeline.shared.shared_common import COSTUME_MANIFEST_DIR, FOLDER_META_KIND, MIGRATION_DIR, PREFAB_LAYOUT_VERSION, SHARED_CODE_ROOT, SHARED_MANIFEST, SHARED_NAMESPACE, SHARED_PAYLOAD_VERSION, STAGING_DIR, UPGRADE_BACKUP_DIR, SharedProjectError, _extract_guid, _fail, _is_folder_meta, _project_mutation_lock, _project_path, _require_initialized, _shared_state_digest, assert_not_locked
 from character_pipeline.shared.shared_manifests import build_shared_payload, resolve_variants, shared_costume_id, _clean_editor_build_settings, _shared_payload_digest, _write_folder_metas
 from character_pipeline.shared.shared_snapshot import ProjectSnapshot, _assert_clean_drift, _collision_error, _preflight_collisions, _project_files, _read_manifests
 from character_pipeline.shared.shared_validation import validate_shared_project
@@ -66,6 +66,8 @@ def _init_shared_project_impl(project, *, templates_root=None, workspace=None) -
         'shared_payload_version': SHARED_PAYLOAD_VERSION,
         'shared_payload_digest': _shared_payload_digest(payload_manifest),
         'shared_payload': payload_manifest,
+        'prefab_layout_version': PREFAB_LAYOUT_VERSION,
+        'prefab_build_authority': 'unity_editor',
         'project_files': project_files,
         'code_layout': {
             'runtime': f'{SHARED_CODE_ROOT}/Runtime',
@@ -580,6 +582,242 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
                        'skipped_checks': validation.get('skipped_checks', [])},
         'allowed_unity_changes': validation.get('allowed_unity_changes', []),
     }
+
+
+def shared_prefab_migrate(project=None, *, action: str = 'plan', unity=None, timeout: int = 1800,
+                          workspace=None, run_command_fn=None, validate_shared_project_fn=None,
+                          write_json_fn=None) -> dict:
+    project_path = _project_path(project, workspace=workspace)
+    if action == 'apply':
+        with _project_mutation_lock(project_path, 'shared-prefab-migrate', workspace=workspace):
+            return _shared_prefab_migrate_impl(
+                project_path, action=action, unity=unity, timeout=timeout,
+                run_command_fn=run_command_fn, validate_shared_project_fn=validate_shared_project_fn,
+                write_json_fn=write_json_fn)
+    return _shared_prefab_migrate_impl(
+        project_path, action=action, unity=unity, timeout=timeout,
+        run_command_fn=run_command_fn, validate_shared_project_fn=validate_shared_project_fn,
+        write_json_fn=write_json_fn)
+
+
+def _prefab_layout_state(project: Path, manifests: dict) -> list[dict]:
+    states = []
+    for cid, manifest in sorted(manifests.items()):
+        prov_path = project / f'Assets/Characters/{cid}/PROVENANCE.json'
+        layout = manifest.get('prefab_layout_version')
+        if layout is None and prov_path.is_file():
+            try:
+                layout = read_json(prov_path).get('prefab_layout_version')
+            except Exception:
+                layout = None
+        if layout is None:
+            layout = 1
+        prefab_paths = sorted(
+            rel for rel, rec in (manifest.get('files') or {}).items()
+            if rel.endswith('.prefab') and rec.get('kind') == 'prefab'
+        )
+        states.append({
+            'costume_id': cid,
+            'current_prefab_layout_version': layout,
+            'target_prefab_layout_version': PREFAB_LAYOUT_VERSION,
+            'needs_rebuild': layout < PREFAB_LAYOUT_VERSION,
+            'prefab_paths': prefab_paths,
+        })
+    return states
+
+
+def _shared_prefab_migrate_impl(project=None, *, action: str = 'plan', unity=None, timeout: int = 1800,
+                                run_command_fn=None, validate_shared_project_fn=None,
+                                write_json_fn=None) -> dict:
+    validate_project = validate_shared_project_fn or validate_shared_project
+    write_json_out = write_json_fn or write_json
+    run_command_out = run_command_fn or run_command
+    project = _project_path(project)
+    if action not in ('plan', 'apply'):
+        _fail(f'unknown shared-prefab-migrate action: {action!r}')
+    assert_not_locked(project, f'shared-prefab-migrate ({action})')
+    shared_manifest = _require_initialized(project)
+    _assert_clean_drift(project)
+    manifests = _read_manifests(project)
+    states = _prefab_layout_state(project, manifests)
+    needs = [s['costume_id'] for s in states if s['needs_rebuild']]
+    base_report = {
+        'schema_version': 1,
+        'operation': f'shared-prefab-migrate-{action}',
+        'status': 'PLAN',
+        'project': project.relative_to(ROOT).as_posix() if project.is_relative_to(ROOT) else str(project),
+        'prefab_layout_version': PREFAB_LAYOUT_VERSION,
+        'prefab_build_authority': 'unity_editor',
+        'installed_costumes': sorted(manifests),
+        'costumes': states,
+        'needs_rebuild': needs,
+        'unity_required': bool(needs),
+        'prefabs_modified': False,
+    }
+    if action == 'plan':
+        return base_report
+    if not needs:
+        base_report['status'] = 'PASSED'
+        base_report['already_current'] = True
+        return base_report
+    if not unity or not str(unity).strip():
+        raise SharedProjectError(
+            'shared-prefab-migrate --apply requires --unity <Unity executable>; '
+            'prefab creation is Unity-owned and existing user prefabs are never rewritten silently.',
+            details={'code': 'UNITY_REQUIRED', 'operation': 'shared-prefab-migrate'})
+
+    backup_rels = set([SHARED_MANIFEST])
+    for cid, manifest in sorted(manifests.items()):
+        backup_rels.add(f'{COSTUME_MANIFEST_DIR}/{cid}.json')
+        for rel in (manifest.get('files') or {}):
+            if rel.endswith('.prefab') or rel.endswith('.prefab.meta') or rel == f'Assets/Characters/{cid}/PROVENANCE.json':
+                backup_rels.add(rel)
+        prov_meta = f'Assets/Characters/{cid}/PROVENANCE.json.meta'
+        if (project / prov_meta).is_file():
+            backup_rels.add(prov_meta)
+    backups = {}
+    for rel in sorted(backup_rels):
+        p = project / rel
+        if p.is_file():
+            backups[rel] = p.read_bytes()
+
+    def restore_backups():
+        for rel, data in backups.items():
+            _atomic_write_bytes(project / rel, data)
+
+    log_rel = f'{STAGING_DIR}/prefab_migrate/unity_prefab_rebuild.log'
+    report_rel = f'{STAGING_DIR}/prefab_migrate/prefab_rebuild_report.json'
+    log_path = project / log_rel
+    report_path = project / report_rel
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        str(unity), '-batchmode', '-quit',
+        '-projectPath', str(project),
+        '-executeMethod', 'CharacterPipeline.EditorTools.CharacterPrefabBuilder.RebuildAllBatch',
+        '-logFile', str(log_path),
+    ]
+    env = {'CHARACTER_PIPELINE_PREFAB_REBUILD_REPORT': str(report_path)}
+    try:
+        res = run_command_out(cmd, cwd=project, env=env, timeout=timeout)
+    except Exception as exc:
+        restore_backups()
+        raise SharedProjectError(
+            f'Unity prefab rebuild failed to run: {exc}',
+            details={'code': 'PREFAB_REBUILD_FAILED', 'operation': 'shared-prefab-migrate',
+                     'unity': str(unity), 'error': str(exc)})
+    if res.get('exit_code') != 0:
+        restore_backups()
+        raise SharedProjectError(
+            f'Unity prefab rebuild failed with exit code {res.get("exit_code")}; project prefab/manifest backups were restored.',
+            details={'code': 'PREFAB_REBUILD_FAILED', 'operation': 'shared-prefab-migrate',
+                     'unity': str(unity), 'exit_code': res.get('exit_code'),
+                     'log': log_rel, 'stdout_tail': res.get('stdout', ''), 'stderr_tail': res.get('stderr', '')})
+    if report_path.is_file():
+        try:
+            rebuild_report = read_json(report_path)
+            if rebuild_report.get('status') not in (None, 'PASSED'):
+                restore_backups()
+                raise SharedProjectError(
+                    'Unity prefab rebuild report status is not PASSED: ' + str(rebuild_report.get('status')),
+                    details={'code': 'PREFAB_REBUILD_FAILED', 'operation': 'shared-prefab-migrate',
+                             'report': report_rel})
+        except SharedProjectError:
+            raise
+        except Exception as exc:
+            restore_backups()
+            raise SharedProjectError(
+                f'Unity prefab rebuild report is unreadable: {exc}',
+                details={'code': 'PREFAB_REBUILD_FAILED', 'operation': 'shared-prefab-migrate',
+                         'report': report_rel})
+
+    updated_prefabs = []
+    updated_costumes = []
+    try:
+        for cid, manifest in sorted(manifests.items()):
+            m2 = copy.deepcopy(manifest)
+            changed = False
+            for rel, rec in list((m2.get('files') or {}).items()):
+                if rel.endswith('.prefab'):
+                    p = project / rel
+                    if not p.is_file():
+                        raise SharedProjectError(
+                            f'Prefab missing after Unity rebuild: {rel}',
+                            details={'code': 'PREFAB_REBUILD_FAILED', 'operation': 'shared-prefab-migrate',
+                                     'path': rel})
+                    new_sha = sha256_file(p)
+                    if new_sha != rec.get('sha256'):
+                        updated_prefabs.append(rel)
+                        rec['sha256'] = new_sha
+                        changed = True
+                elif rel.endswith('.prefab.meta'):
+                    p = project / rel
+                    if p.is_file():
+                        new_sha = sha256_file(p)
+                        if new_sha != rec.get('sha256'):
+                            guid = _extract_guid(p.read_text(encoding='utf-8', errors='replace'))
+                            if rec.get('guid') and guid != rec.get('guid'):
+                                raise SharedProjectError(
+                                    f'Prefab meta GUID changed during Unity rebuild: {rel}',
+                                    details={'code': 'PREFAB_REBUILD_FAILED', 'operation': 'shared-prefab-migrate',
+                                             'path': rel})
+                            rec['sha256'] = new_sha
+                            changed = True
+            prov_rel = f'Assets/Characters/{cid}/PROVENANCE.json'
+            prov_path = project / prov_rel
+            if prov_path.is_file() and prov_rel in (m2.get('files') or {}):
+                prov = read_json(prov_path)
+                prov['prefab_layout_version'] = PREFAB_LAYOUT_VERSION
+                prov['prefab_build_authority'] = 'unity_editor'
+                prov_bytes = (json.dumps(prov, indent=2, sort_keys=True) + '\n').encode('utf-8')
+                if prov_path.read_bytes() != prov_bytes:
+                    _atomic_write_bytes(prov_path, prov_bytes)
+                    changed = True
+                prov_sha = sha256_file(prov_path)
+                if prov_sha != m2['files'][prov_rel].get('sha256'):
+                    m2['files'][prov_rel]['sha256'] = prov_sha
+                    changed = True
+            if m2.get('prefab_layout_version') != PREFAB_LAYOUT_VERSION:
+                m2['prefab_layout_version'] = PREFAB_LAYOUT_VERSION
+                changed = True
+            if m2.get('prefab_build_authority') != 'unity_editor':
+                m2['prefab_build_authority'] = 'unity_editor'
+                changed = True
+            if changed:
+                write_json_out(project / f'{COSTUME_MANIFEST_DIR}/{cid}.json', m2)
+                updated_costumes.append(cid)
+        shared_manifest['prefab_layout_version'] = PREFAB_LAYOUT_VERSION
+        shared_manifest['prefab_build_authority'] = 'unity_editor'
+        write_json_out(project / SHARED_MANIFEST, shared_manifest)
+        validation = validate_project(project, write_report=True)
+        if validation.get('status') != 'PASSED':
+            restore_backups()
+            base_report.update({
+                'status': 'FAILED_ROLLED_BACK',
+                'rolled_back': True,
+                'validation': {
+                    'status': validation.get('status'),
+                    'failed_checks': [c for c in validation.get('checks', []) if c.get('status') == 'FAILED'],
+                    'forbidden_changes': validation.get('forbidden_changes', []),
+                },
+            })
+            return base_report
+    except SharedProjectError:
+        restore_backups()
+        raise
+    except Exception:
+        restore_backups()
+        raise
+    base_report.update({
+        'status': 'PASSED',
+        'prefabs_modified': bool(updated_prefabs),
+        'updated_prefabs': sorted(set(updated_prefabs)),
+        'updated_costumes': sorted(set(updated_costumes)),
+        'unity_command': cmd,
+        'unity_exit_code': res.get('exit_code'),
+        'unity_log': log_rel,
+        'validation': {'status': validation.get('status')},
+    })
+    return base_report
 
 
 def shared_validate(project=None, *, costume_id=None, workspace=None, use_validation_cache=False,

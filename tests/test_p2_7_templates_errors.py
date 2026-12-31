@@ -157,7 +157,7 @@ class ExceptionExitCodeTests(unittest.TestCase):
         self.assertEqual(list(manual), [
             'discover', 'plan', 'batch', 'validate', 'init-config', 'run',
             'shared-init', 'shared-sync', 'shared-plan', 'shared-remove',
-            'shared-validate', 'shared-upgrade',
+            'shared-validate', 'shared-upgrade', 'shared-prefab-migrate',
         ])
         args = parser.parse_args(['manual', 'run', '--config', 'x', '--workspace', 'ws'])
         self.assertEqual((args.command, args.config, args.workspace), ('run', 'x', 'ws'))

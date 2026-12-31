@@ -10,7 +10,6 @@ from character_pipeline.configuration.config import DEFAULTS_PATH, defaults_over
 from character_pipeline.source.derive_animation import _animator_name, _common_path_prefix
 from character_pipeline.source.derive_geometry import _mesh_stats
 from character_pipeline.source.derive_materials import _material_texture_bindings, _select_template_set
-from character_pipeline.configuration.policy_defaults import derive_forbidden_tokens_for_target
 from character_pipeline.configuration.provenance import _OMIT, _Provenance, _flatten_paths, _get_pointer, _pointer_present, _strip_equal_to_defaults
 from character_pipeline.source.source_profiles import _assert_no_ignored_dependency, _bundle_role, _parse_head_identity, _record_ignored_bundles, _role_variant, _validate_ignored_body_variant_bundles, _validate_ignored_texture_bundles, _validate_roles_against_content, plan_source_bundle_set
 from character_pipeline.core.util import ROOT, resolve_config_path, resource_path, source_ignored_files
@@ -1036,7 +1035,7 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
                         method='derived from asset_prefix via resolved names paths/classes',
                         rule='<assets_root>/Resources|Prefabs|Scripts/<controller_class>.cs|Editor/<builder_class>.cs')
 
-    # Forbidden tokens: derive from all other known characters (models/source folders and existing configs).
+    # Forbidden tokens are optional: empty by default, explicit values enabled on request.
     if forbidden_tokens is not None:
         cleaned_tokens = []
         for token in forbidden_tokens:
@@ -1045,31 +1044,25 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
             cleaned_tokens.append(token.strip())
         forbidden_tokens = list(dict.fromkeys(cleaned_tokens))
         forbidden_origins = {token: ['cli_forbidden_token'] for token in forbidden_tokens}
-        forbidden_placeholder_used = False
         forbidden_origin = 'cli_forbidden_token'
-        forbidden_rule = ('explicit human-reviewed forbidden tokens supplied on the command line'
+        forbidden_rule = ('explicit forbidden tokens supplied on the command line'
                           if forbidden_tokens else
-                          'explicit human-reviewed empty forbidden-token list supplied on the command line')
+                          'empty forbidden-token list supplied on the command line')
+        forbidden_method = 'explicit forbidden token list supplied by the caller; single source for unity.forbidden_tokens alias'
     else:
-        forbidden_tokens, forbidden_origins = derive_forbidden_tokens_for_target({
-            'name': character_name, 'slug': character_slug, 'character_id': char_id})
-        forbidden_placeholder_used = False
-        if not forbidden_tokens:
-            forbidden_tokens = ['__REQUIRES_HUMAN_REVIEW_FORBIDDEN_TOKENS__']
-            forbidden_placeholder_used = True
-            forbidden_origin = 'human_choice'
-            forbidden_rule = 'no other known characters found; placeholder must be replaced by a person'
-        else:
-            forbidden_origin = 'derived_known_characters'
-            forbidden_rule = 'derived union of identifiers from other known characters/costumes (models/source folders and existing configs, target excluded); review list and override if deployment needs more tokens'
+        forbidden_tokens = []
+        forbidden_origins = {}
+        forbidden_origin = 'default'
+        forbidden_rule = 'forbidden tokens are optional and empty by default'
+        forbidden_method = 'optional forbidden-token list defaults to empty; single source for unity.forbidden_tokens alias'
+    forbidden_placeholder_used = False
     forbidden_key = prov.add_source(
         f'forbidden_tokens:{run_name}',
         extra={'target_character': character_name, 'target_character_id': char_id,
-               'known_characters_sources': 'other characters from models/<Character>/<Costume> and tools/character_pipeline/configs/*.json',
                'tokens': forbidden_tokens, 'origins': forbidden_origins})
     prov.record('/validation/forbidden_tokens', forbidden_tokens, forbidden_origin,
-                method='derived from other known characters identifiers (names, compact names, slugs, IDs and asset-path prefixes); single source for unity.forbidden_tokens alias',
-                sources=[forbidden_key], requires_review=True, rule=forbidden_rule)
+                method=forbidden_method,
+                sources=[forbidden_key], requires_review=False, rule=forbidden_rule)
     prov.record('/unity/forbidden_tokens', forbidden_tokens, 'derived',
                 method='alias of validation.forbidden_tokens',
                 sources=[forbidden_key], requires_review=False,
@@ -1258,10 +1251,10 @@ def derive_draft_from_dumps(*, source_abs: Path, extracted_root: Path, dumps_roo
             'origins': forbidden_origins,
             'path_fields': ['/validation/forbidden_tokens'],
             'derived_alias_fields': ['/unity/forbidden_tokens'],
-            'derived_from': 'other known characters/costumes under models/ and existing configs (target character excluded)',
-            'review_required': True,
+            'derived_from': 'explicit forbidden_tokens argument' if forbidden_tokens else None,
+            'review_required': False,
             'placeholder_used': forbidden_placeholder_used,
-            'note': 'Derived automatically for review; override/extend if deployment needs additional forbidden tokens.',
+            'note': 'Forbidden tokens are optional and empty by default; pass --forbidden-token to specify tokens.',
         },
         'draft_ready': not bool(find_unresolved_human_review(effective)),
         'ambiguities': [],

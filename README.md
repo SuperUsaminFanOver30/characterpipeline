@@ -161,7 +161,7 @@ Typical manual review steps:
 
 1. Read `draft.report.json` (`human_choices`, `human_decisions`, `forbidden_tokens_review`, `independent_verification`, `effective_config`).
 2. Copy `draft.json` to `approved.json` (or edit `draft.json` in place if you prefer) and resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder.
-3. **Forbidden tokens:** if the draft has the placeholder `__REQUIRES_HUMAN_REVIEW_FORBIDDEN_TOKENS__`, replace `validation.forbidden_tokens` with your reviewed list (for example other-character identifiers), or explicitly approve an empty list with `--no-forbidden-tokens` on `init-config`/`add`. You can also supply repeatable `--forbidden-token TOKEN` to generate the config with your list directly. An empty list is valid only when approved explicitly.
+3. **Forbidden tokens (optional):** `validation.forbidden_tokens` is empty by default, so no placeholder blocks generation. Supply repeatable `--forbidden-token TOKEN` on `init-config`/`add` if you want a forbidden-token list, or pass `--no-forbidden-tokens` to explicitly keep it empty (now the default; kept for compatibility).
 4. **Variant policy:** standard profiles default to HQ active / Base disabled (`BASE_DISABLED`). Set/approve `enabled_variants` deliberately if you need Base (`--enable-base` for `add`, or edit config/use `init-config` options).
 5. **Inferred texture bindings:** review any `materials.texture_overrides` with `__REQUIRES_HUMAN_REVIEW_...` reasons; replace/approve them explicitly (or pass `--approve-inferred-binding material.property=texture` to `add`).
 6. Confirm `source.source_root`, `source.shared_shader_root`, and `source.expected_bundles` match your local folders.
@@ -190,16 +190,16 @@ $src = 'C:\path\to\models\<Character>\<Costume>'
 # Batch multiple costumes; continues after per-source failures
 & $cp --workspace $ws add "C:\path\CharacterA\CostumeA" "C:\path\CharacterB\CostumeB" --yes
 
-# Recursively discover every costume directory under a models root
-& $cp --workspace $ws add --recursive 'C:\path\models' --yes
+# Recursively discover every costume directory under a models root (--yes is implied by --recursive)
+& $cp --workspace $ws add --recursive 'C:\path\models'
 ```
 
-On a first run with no other characters/configs available, approve the forbidden-token decision explicitly instead of editing JSON by hand:
+Forbidden tokens are optional and empty by default; provide your reviewed list explicitly when needed:
 
 ```powershell
-& $cp --workspace $ws add $src --yes --no-forbidden-tokens
-# or provide your reviewed list:
 & $cp --workspace $ws add $src --yes --forbidden-token Kamiya --forbidden-token TakamoriAiko
+# explicit empty list (same as the default; kept for compatibility):
+& $cp --workspace $ws add $src --yes --no-forbidden-tokens
 ```
 
 `add` saves the approved config under `workspace\configs\<costume>\approved.json` and reuses it on later runs. You can inspect or manually edit that JSON (UTF-8 without BOM) before re-running `add`; it is the file that controls the generated project. Common manual edits are the same as in Section 3.2 (forbidden tokens, variant policy, inferred texture bindings, source paths). `add` refuses to overwrite existing same-costume output unless you pass `--overwrite` or use a fresh workspace/run id.
@@ -214,11 +214,13 @@ The other commands exist mainly for debugging, inspection, and manual control; t
 - `plan --config <config.json>` — validate a config and print the stage plan without writing outputs.
 - `run --config <config.json> [--output DIR]` — run the 8 stages directly without shared-project sync/export; useful for isolating a stage or output.
 - `validate --config <config.json> --output <dir>` — validate an existing run output.
-- `shared-init`, `shared-sync`, `shared-plan`, `shared-remove`, `shared-validate`, `shared-upgrade` — low-level shared-project maintenance/debugging.
+- `shared-init`, `shared-sync`, `shared-plan`, `shared-remove`, `shared-validate`, `shared-upgrade`, `shared-prefab-migrate` — low-level shared-project maintenance/debugging.
+  - `shared-prefab-migrate --plan` (default) reports costumes whose prefab layout is older than the current Unity-owned layout version without modifying files.
+  - `shared-prefab-migrate --apply --unity <UnityEditor>` explicitly runs `CharacterPipeline.EditorTools.CharacterPrefabBuilder.RebuildAllBatch`, rebuilds prefabs under Unity, validates root `Animator` binding, and updates manifest/PROVENANCE hashes atomically with rollback on failure. Shared sync/upgrade never rewrite user prefabs implicitly.
 - `cache-info`, `cache-prune` — inspect/prune regenerable cache entries.
 - `discover`, `init-config`, and `plan` are read-only on the source; `run`/`add` write outputs/caches.
 
-When manually reviewing a generated config, remember to resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder (most commonly `validation.forbidden_tokens`) and save UTF-8 without BOM. Validate the workspace after an `add` with:
+When manually reviewing a generated config, remember to resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder and save UTF-8 without BOM (`validation.forbidden_tokens` is optional and defaults to an empty list). Validate the workspace after an `add` with:
 
 ```powershell
 & $cp manual shared-validate --project (Join-Path $ws 'projects\shared_unity_project')
@@ -233,7 +235,7 @@ python scripts\validate_workspace.py --workspace $ws
 - **Long paths (`LongPathsEnabled = 0`):** Python file reads/writes, cache operations, and cleanup use `\\?\` extended paths where needed, but third-party tools can still be sensitive to deep dump trees. If AssetStudio or Blender reports path errors, use a short workspace root such as `--workspace C:\cpws`.
 - **PowerShell script blocked:** run with `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1` (or use `-BlenderZip`/`-BlenderExe` after manual downloads).
 - **`doctor` fails a tool check:** edit `%APPDATA%\character_pipeline\defaults.json` (absolute paths), or pass `--defaults PATH`; rerun `& $cp doctor`.
-- **Config still `NOT_READY`:** `plan` lists `unresolved_human_review_fields`; replace those placeholders in your config (`validation.forbidden_tokens` is the common one on single-costume setups).
+- **Config still `NOT_READY`:** `plan` lists `unresolved_human_review_fields`; replace those placeholders in your config.
 - **Existing output/config refused:** `init-config`/`add` intentionally avoid overwriting existing configs/reports/work directories; choose a fresh `--output`, `--config-out`, `--run-id`, or `--workspace`.
 - **Unity Editor validation / visuals:** generated Unity projects still require manual Unity Editor validation (`M8 Pipeline/Run Unity Editor Validator`) and visual inspection; these are reported as `NOT_TESTED` by the CLI.
 
@@ -263,11 +265,11 @@ By default, tool paths can be overridden in `${XDG_CONFIG_HOME:-$HOME/.config}/c
 }
 ```
 
-After generating a draft with `init-config`, edit the per-costume config JSON manually and resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder (most commonly `validation.forbidden_tokens`) before treating it as approved. You can copy `workspace/configs/<costume>/draft.json` to `approved.json` and edit it (or edit the draft in place); use `--forbidden-token TOKEN` / `--no-forbidden-tokens` if you prefer the generator to write the reviewed token list directly. The main command is `add` (it generates the config, runs the pipeline, and installs/exports the costume); use `doctor` for environment checks:
+After generating a draft with `init-config`, edit the per-costume config JSON manually and resolve every `__REQUIRES_HUMAN_REVIEW...` placeholder before treating it as approved. You can copy `workspace/configs/<costume>/draft.json` to `approved.json` and edit it (or edit the draft in place); forbidden tokens are optional and empty by default, and `--forbidden-token TOKEN` can supply a list directly. The main command is `add` (it generates the config, runs the pipeline, and installs/exports the costume); use `doctor` for environment checks:
 
 ```bash
 character_pipeline doctor
-character_pipeline --workspace /path/to/workspace add "<source>" --yes --no-forbidden-tokens
+character_pipeline --workspace /path/to/workspace add "<source>" --yes
 ```
 
 Secondary/manual commands (`discover`, `plan`, `batch`, `validate`, `init-config`, `run`, `shared-*`) are grouped under `manual`; legacy direct command names still work. Check a config with `character_pipeline manual plan --config workspace/configs/<costume>/approved.json`.

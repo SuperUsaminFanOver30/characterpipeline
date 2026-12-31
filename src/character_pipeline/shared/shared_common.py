@@ -14,6 +14,7 @@ from character_pipeline.core.util import ROOT, read_json, resolve_user_path, wor
 SHARED_NAMESPACE = 'CharacterPipeline'
 SHARED_CODE_ROOT = 'Assets/CharacterPipeline'
 SHARED_PAYLOAD_VERSION = 'm14-shared-v1'
+PREFAB_LAYOUT_VERSION = 2
 CANDIDATE_WORK_PROFILE = WORK_PROFILE_CANDIDATE_ASSETS
 CANDIDATE_WORK_STAGES = ('01_discovery', '02_analysis', '03_geometry', '04_materials', '05_animation')
 WORK_CACHE_SCHEMA_VERSION = 3

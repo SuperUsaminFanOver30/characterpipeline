@@ -224,12 +224,45 @@ def cmd_shared_upgrade(args):
     return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
 
 
+def cmd_shared_prefab_migrate(args):
+    try:
+        from character_pipeline.shared.shared_project import shared_prefab_migrate
+        rep = shared_prefab_migrate(
+            _user_path(args.project) if args.project else None,
+            action=args.action,
+            unity=_user_path(args.unity) if getattr(args, 'unity', None) else None,
+            timeout=getattr(args, 'timeout', 1800),
+            workspace=args.workspace,
+        )
+    except Exception as exc:
+        return _report_failure('shared-prefab-migrate', exc)
+    _print_json(rep)
+    return 0 if rep.get('status') in ('PASSED', 'PLAN') else 1
+
+
 def _rel_display(path):
     p = Path(path)
     try:
         return p.resolve().relative_to(ROOT.resolve()).as_posix()
     except Exception:
         return str(p)
+
+
+def _log_add_error(entry):
+    """Emit a per-source add failure immediately (do not defer to the final report)."""
+    source = entry.get('source') or '<unknown>'
+    status = entry.get('status') or 'FAILED'
+    message = entry.get('error')
+    if not message:
+        blockers = entry.get('blockers') or []
+        parts = []
+        for blocker in blockers:
+            if isinstance(blocker, dict):
+                parts.append(str(blocker.get('code') or blocker.get('path') or blocker.get('detail') or blocker))
+            else:
+                parts.append(str(blocker))
+        message = '; '.join(parts) or status
+    print(f'[{source}] {status} add: {message}', file=sys.stderr, flush=True)
 
 
 def _add_batch_entry(source_path, rep):
@@ -306,6 +339,7 @@ def cmd_add(args):
         exc = CliUsageError('at least one source is required')
         return _report_failure(command, exc)
     recursive = bool(getattr(args, 'recursive', False))
+    yes = bool(getattr(args, 'yes', False) or recursive)
     batch_mode = recursive or len(raw_sources) > 1
     try:
         from character_pipeline.add.costume import add_costume, M15Error
@@ -317,7 +351,7 @@ def cmd_add(args):
                 _user_path(raw_sources[0]),
                 project=_user_path(args.project), export_to=_user_path(args.export_to),
                 enable_base=args.enable_base, dry_run=args.dry_run,
-                overwrite=args.overwrite, yes=args.yes,
+                overwrite=args.overwrite, yes=yes,
                 approve_inferred_bindings=args.approve_inferred_binding,
                 allow_urp_hdrp=args.allow_urp_hdrp,
                 approve_shader_upgrade=args.approve_shared_shader_upgrade,
@@ -352,6 +386,7 @@ def cmd_add(args):
     results = []
     for kind, value in _resolve_add_sources(raw_sources, recursive):
         if kind == 'failure':
+            _log_add_error(value)
             results.append(value)
             continue
         source_path = value
@@ -360,24 +395,31 @@ def cmd_add(args):
                 source_path,
                 project=project, export_to=export_to,
                 enable_base=args.enable_base, dry_run=args.dry_run,
-                overwrite=args.overwrite, yes=args.yes,
+                overwrite=args.overwrite, yes=yes,
                 approve_inferred_bindings=args.approve_inferred_binding,
                 allow_urp_hdrp=args.allow_urp_hdrp,
                 approve_shader_upgrade=args.approve_shared_shader_upgrade,
                 workspace=args.workspace, run_id=getattr(args, 'run_id', None),
                 forbidden_tokens=forbidden_tokens,
             )
-            results.append(_add_batch_entry(source_path, rep))
+            entry = _add_batch_entry(source_path, rep)
+            if entry.get('status') not in ('PASSED', 'PLAN'):
+                _log_add_error(entry)
+            results.append(entry)
         except M15Error as exc:
-            results.append({
+            entry = {
                 'source': _rel_display(source_path), 'status': 'FAILED', 'operation': 'add',
                 'error': str(exc), 'blockers': exc.blockers, 'details': exc.details,
-            })
+            }
+            _log_add_error(entry)
+            results.append(entry)
         except Exception as exc:
-            results.append({
+            entry = {
                 'source': _rel_display(source_path), 'status': 'FAILED', 'operation': 'add',
                 'error': str(exc),
-            })
+            }
+            _log_add_error(entry)
+            results.append(entry)
     success_statuses = ('PASSED', 'PLAN')
     batch_status = 'PASSED' if results and all(r.get('status') in success_statuses for r in results) else 'FAILED'
     summary = {
@@ -447,7 +489,8 @@ def _forbidden_token_args(args):
         if values:
             raise CliUsageError('use either --forbidden-token or --no-forbidden-tokens, not both')
         return []
-    return values or None
+    # Forbidden tokens are optional; the default is an empty list.
+    return values
 
 
 def _add_costume_parser(sp, *, include_single_output_options):
@@ -456,7 +499,7 @@ def _add_costume_parser(sp, *, include_single_output_options):
     sp.add_argument('--sources', dest='sources_option', nargs='+', default=[], metavar='SOURCE',
                     help='one or more costume source directories (identical to positional SOURCE arguments)')
     sp.add_argument('--recursive', action='store_true',
-                    help='recursively discover costume source directories containing .unity3d bundles under each SOURCE')
+                    help='recursively discover costume source directories containing .unity3d bundles under each SOURCE (implies --yes)')
     g = sp.add_mutually_exclusive_group(required=False)
     g.add_argument('--project', help='shared project target (default: <workspace>/projects/shared_unity_project)')
     g.add_argument('--export-to', help='export Unity asset folder into this existing Unity project instead of syncing')
@@ -465,16 +508,16 @@ def _add_costume_parser(sp, *, include_single_output_options):
     sp.add_argument('--enable-base', action='store_true', help='opt in to Base variant for standard source packages')
     sp.add_argument('--dry-run', action='store_true', help='read-only plan for every source; no prompts and no target/config/summary writes')
     sp.add_argument('--overwrite', action='store_true', help='allow replacing existing same-costume target folder(s)')
-    sp.add_argument('--yes', '-y', action='store_true', help='confirm general add decisions non-interactively (does not approve inferred bindings)')
+    sp.add_argument('--yes', '-y', action='store_true', help='confirm general add decisions non-interactively (implied by --recursive; does not approve inferred bindings)')
     sp.add_argument('--approve-inferred-binding', action='append', default=[], metavar='MATERIAL.PROPERTY=TEXTURE',
                     help='explicit separate approval for an inferred texture binding (repeatable)')
     sp.add_argument('--allow-urp-hdrp', action='store_true', help='explicit override allowing export/sync into URP/HDRP/unknown SRP target with Built-in shaders')
     sp.add_argument('--approve-shared-shader-upgrade', action='store_true',
                     help='approve upgrading differing shared export shader files and validating all exported costumes')
     sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
-                    help='explicit human-reviewed forbidden token for generated config(s) (repeatable)')
+                    help='optional explicit forbidden token for generated config(s) (repeatable; default: none)')
     sp.add_argument('--no-forbidden-tokens', action='store_true',
-                    help='explicitly approve an empty forbidden-token list for generated config(s)')
+                    help='use an empty forbidden-token list for generated config(s) (default; kept for compatibility)')
     if include_single_output_options:
         sp.add_argument('--work-dir', help='isolated per-costume work directory (single explicit source only)')
         sp.add_argument('--config-out', help='approved config path (single explicit source only)')
@@ -485,7 +528,7 @@ def _add_costume_parser(sp, *, include_single_output_options):
 _MANUAL_COMMAND_NAMES = frozenset({
     'discover', 'plan', 'batch', 'validate', 'init-config', 'run',
     'shared-init', 'shared-sync', 'shared-plan', 'shared-remove',
-    'shared-validate', 'shared-upgrade',
+    'shared-validate', 'shared-upgrade', 'shared-prefab-migrate',
 })
 
 
@@ -524,9 +567,9 @@ def _add_manual_commands(sub):
     sp.add_argument('--variant-profile', choices=['standard', 'hq-only'], default='standard',
                     help='source variant template profile: standard (Base+HQ 11-bundle template) or explicit hq-only (9-bundle HQ-only package; no Base coverage)')
     sp.add_argument('--forbidden-token', action='append', default=[], metavar='TOKEN',
-                    help='explicit human-reviewed forbidden token to use instead of derived/placeholder list (repeatable)')
+                    help='optional explicit forbidden token for the generated config (repeatable; default: none)')
     sp.add_argument('--no-forbidden-tokens', action='store_true',
-                    help='explicitly approve an empty forbidden-token list')
+                    help='use an empty forbidden-token list (default; kept for compatibility)')
     sp.set_defaults(func=cmd_init_config)
     sp = sub.add_parser('run', help='run pipeline for one config')
     sp.add_argument('--config', required=True); sp.add_argument('--output', help='explicit output run directory (default: <workspace>/runs/<costume>/<run_id>)')
@@ -575,6 +618,15 @@ def _add_manual_commands(sub):
             args.backup = None
         return cmd_shared_upgrade(args)
     sp.set_defaults(func=_upgrade_action)
+    sp = sub.add_parser('shared-prefab-migrate', help='plan or explicitly run Unity-owned shared prefab rebuild/migration')
+    sp.add_argument('--project'); _add_workspace_option(sp)
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument('--plan', dest='action', action='store_const', const='plan')
+    g.add_argument('--apply', dest='action', action='store_const', const='apply')
+    sp.set_defaults(action='plan')
+    sp.add_argument('--unity', help='Unity Editor executable required for --apply')
+    sp.add_argument('--timeout', type=int, default=1800)
+    sp.set_defaults(func=cmd_shared_prefab_migrate)
 
 
 def build_parser():

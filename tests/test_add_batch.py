@@ -61,6 +61,8 @@ class AddBatchCliTests(unittest.TestCase):
                     '--allow-urp-hdrp', '--approve-shared-shader-upgrade', '--run-id', 'r1',
                 ])
             self.assertEqual(rc, 1, err)
+            self.assertIn('blocked by collision', err)
+            self.assertIn('unexpected boom', err)
             self.assertEqual([c[0] for c in calls], [s.resolve() for s in sources])
             for _source, kwargs in calls:
                 self.assertEqual(kwargs['project'], target.resolve())
@@ -102,6 +104,30 @@ class AddBatchCliTests(unittest.TestCase):
             self.assertEqual(summary['runs'][0]['costume_id'], 'costume_1')
             self.assertEqual(summary['runs'][0]['source'], 'fixtures/source_1')
             self.assertEqual(summary['runs'][3]['costume_id'], 'costume_4')
+
+    def test_add_batch_defaults_to_no_forbidden_tokens_without_extra_flag(self):
+        with tempfile.TemporaryDirectory(prefix='add_no_forbidden_') as td:
+            td = Path(td)
+            ws = td / 'workspace'
+            source = td / 'costume'
+            source.mkdir()
+            captured = []
+
+            def fake_add(src, **kwargs):
+                captured.append(kwargs.get('forbidden_tokens'))
+                return {
+                    'status': 'PASSED', 'operation': 'add', 'mode': 'shared', 'dry_run': False,
+                    'source': str(src), 'costume_id': 'costume', 'profile': 'standard',
+                    'blockers': [], 'warnings': [], 'no_writes_performed': False,
+                }
+
+            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add):
+                rc, out, err = self._run_cli([
+                    'add', str(source), '--project', str(td / 'target'),
+                    '--workspace', str(ws), '--yes',
+                ])
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(captured, [[]])
 
     def test_add_batch_dry_run_plans_all_sources_without_writing_summary_or_workspace(self):
         with tempfile.TemporaryDirectory(prefix='add_batch_dry_') as td:
@@ -167,6 +193,7 @@ class AddBatchCliTests(unittest.TestCase):
                     '--workspace', str(ws), '--dry-run', '--yes',
                 ])
             self.assertEqual(rc, 1, err)
+            self.assertIn('INFERRED_TEXTURE_BINDING_APPROVAL_REQUIRED', err)
             summary = json.loads(out)
             self.assertTrue(summary['recursive'])
             self.assertEqual(summary['batch_status'], 'FAILED')
@@ -260,14 +287,22 @@ class AddBatchCliTests(unittest.TestCase):
                     'blockers': [], 'warnings': [], 'no_writes_performed': False,
                 }
 
-            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add):
+            yes_values = []
+
+            def fake_add_with_yes(source, **kwargs):
+                yes_values.append(kwargs.get('yes'))
+                return fake_add(source, **kwargs)
+
+            with mock.patch('character_pipeline.add.costume.add_costume', side_effect=fake_add_with_yes):
                 rc, out, err = self._run_cli([
                     'add', '--recursive', str(root), str(root),
-                    '--project', str(target), '--workspace', str(ws), '--yes',
+                    '--project', str(target), '--workspace', str(ws),
                 ])
             self.assertEqual(rc, 0, err)
             expected = sorted(costumes, key=lambda p: p.as_posix())
             self.assertEqual(calls, expected)
+            self.assertTrue(yes_values)
+            self.assertTrue(all(yes_values), yes_values)
             summary = json.loads(out)
             self.assertEqual(summary['operation'], 'add')
             self.assertTrue(summary['recursive'])

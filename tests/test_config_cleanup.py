@@ -174,6 +174,16 @@ class M13ConfigCleanupTests(unittest.TestCase):
             self.assertEqual(merge_config(draft, load_defaults()), eff)
             validate_config(clean)
 
+    def test_forbidden_tokens_are_optional_and_default_empty(self):
+        base = json.loads((FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json').read_text())
+        for cfg in (base,):
+            cfg['validation'].pop('forbidden_tokens', None)
+            cfg['unity'].pop('forbidden_tokens', None)
+        eff = merge_config(base, load_defaults())
+        self.assertEqual(eff['validation']['forbidden_tokens'], [])
+        self.assertEqual(eff['unity']['forbidden_tokens'], [])
+        validate_config(eff)
+
     def test_duplicate_disagreements_are_rejected(self):
         base = json.loads((FIXTURES / 'configs/legacy/abe_nana_usamin_the_secret.json').read_text())
         cases = []

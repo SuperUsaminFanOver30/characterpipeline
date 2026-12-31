@@ -82,6 +82,8 @@ namespace CharacterPipeline.EditorTools
                 details = shaderErrors.Count == 0 ? "Shared shaders checked" : string.Join("; ", shaderErrors)
             });
             var globalIssues = new List<string>();
+            var prefabRootIssues = new List<string>();
+            int prefabRootsChecked = 0;
             var resourceKeys = new HashSet<string>(StringComparer.Ordinal);
             var guidOwners = new Dictionary<string, string>(StringComparer.Ordinal);
             int installed = 0;
@@ -107,8 +109,22 @@ namespace CharacterPipeline.EditorTools
                     }
                     if (!string.IsNullOrEmpty(variant.fbxAssetPath) && AssetDatabase.LoadAssetAtPath<GameObject>(variant.fbxAssetPath) == null)
                         globalIssues.Add(costume.costumeId + ": missing FBX " + variant.fbxAssetPath);
-                    if (!string.IsNullOrEmpty(variant.prefabAssetPath) && AssetDatabase.LoadAssetAtPath<GameObject>(variant.prefabAssetPath) == null)
-                        globalIssues.Add(costume.costumeId + ": missing prefab " + variant.prefabAssetPath);
+                    if (!string.IsNullOrEmpty(variant.prefabAssetPath))
+                    {
+                        if (AssetDatabase.LoadAssetAtPath<GameObject>(variant.prefabAssetPath) == null)
+                        {
+                            globalIssues.Add(costume.costumeId + ": missing prefab " + variant.prefabAssetPath);
+                        }
+                        else
+                        {
+                            prefabRootsChecked++;
+                            string prefabRootError;
+                            if (!CharacterPrefabBuilder.ValidatePrefabRootBinding(variant.prefabAssetPath, variant.fbxAssetPath, out prefabRootError))
+                            {
+                                prefabRootIssues.Add(costume.costumeId + "/" + variant.variant + ": " + prefabRootError);
+                            }
+                        }
+                    }
                 }
                 foreach (string guid in AssetDatabase.FindAssets("t:Object", new[] { "Assets/Characters/" + costume.costumeId }))
                 {
@@ -141,6 +157,14 @@ namespace CharacterPipeline.EditorTools
                 name = "shared_project_collisions_and_build_scenes",
                 status = globalIssues.Count == 0 ? "PASSED" : "FAILED",
                 details = globalIssues.Count == 0 ? "Checked " + installed + " costumes: unique GUIDs, Resources keys, mappings; debug scenes excluded from builds." : string.Join("; ", globalIssues)
+            });
+            checks.Add(new CharacterValidationCheck
+            {
+                name = "prefab_avatar_root_binding",
+                status = prefabRootIssues.Count == 0 ? "PASSED" : "FAILED",
+                details = prefabRootIssues.Count == 0
+                    ? "Checked " + prefabRootsChecked + " prefabs: root Animator is bound to the variant FBX valid Humanoid Avatar."
+                    : string.Join("; ", prefabRootIssues.ToArray())
             });
             bool anyFailed = checks.Exists(c => c.status == "FAILED");
             CharacterValidationReport report = new CharacterValidationReport

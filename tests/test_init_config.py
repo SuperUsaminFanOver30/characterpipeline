@@ -198,12 +198,14 @@ class InitConfigDerivationTests(unittest.TestCase):
         self.assertNotIn('/tools', hc_paths)
         self.assertNotIn('/unity/target_version', hc_paths)
         self.assertNotIn('/validation/forbidden_tokens', hc_paths)
-        # Forbidden tokens are derived from other known characters and listed separately for review.
+        # Forbidden tokens are optional and empty by default (no placeholder blocking).
         review = self.report['forbidden_tokens_review']
-        self.assertTrue(review['tokens'])
-        self.assertTrue(review['review_required'])
+        self.assertEqual(review['tokens'], [])
+        self.assertFalse(review['review_required'])
         self.assertFalse(review['placeholder_used'])
-        self.assertEqual(self.draft['validation']['forbidden_tokens'], review['tokens'])
+        self.assertEqual(self.draft['validation']['forbidden_tokens'], [])
+        self.assertEqual(self.report['effective_config']['validation']['forbidden_tokens'], [])
+        self.assertEqual(self.report['effective_config']['unity']['forbidden_tokens'], [])
         self.assertNotIn('__REQUIRES_HUMAN_REVIEW', json.dumps(self.report['effective_config']))
         # source-derived values must carry source/derived origin, not human_choice
         self.assertIn(self.report['provenance']['/geometry/expected_total_vertices']['origin'], ('derived', 'source'))
