@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "poiyomi_preset_library",
+  "presets": [
+    {
+      "name": "quick_toon",
+      "source": "material",
+      "material_path": "Packages/com.poiyomi.toon/_PoiyomiShaders/Presets/Shading/Teeh's Quick Shading Models/MP_QuickToon.mat",
+      "preserve_properties": ["_MainTex", "_Color"],
+      "copy_textures": false
+    },
+    {
+      "name": "cheek_blend",
+      "source": "inline",
+      "fixed_floats": [
+        {"name": "_SrcBlend", "value": 5.0},
+        {"name": "_DstBlend", "value": 10.0},
+        {"name": "_ZWrite", "value": 0.0}
+      ],
+      "render_queue": 3000
+    }
+  ],
+  "assignments": [
+    {"preset": "quick_toon", "category": "main"},
+    {"preset": "cheek_blend", "category": "cheek"}
+  ]
+}
