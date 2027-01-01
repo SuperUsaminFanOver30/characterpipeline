@@ -404,8 +404,10 @@ class DefaultsAndReadinessTests(unittest.TestCase):
     def test_existing_configs_merge_unchanged(self):
         for p in sorted((FIXTURES / 'configs/legacy').glob('*.json')):
             raw = json.loads(p.read_text())
+            expected = copy.deepcopy(raw)
+            expected.setdefault('tools', {})['unity_executable'] = config_mod.load_defaults()['tools']['unity_executable']
             loaded = config_mod.load_config(p)
-            self.assertEqual({k: v for k, v in loaded.items() if not k.startswith('_')}, raw, p.name)
+            self.assertEqual({k: v for k, v in loaded.items() if not k.startswith('_')}, expected, p.name)
 
     def _unresolved_config(self, td):
         base = json.loads((FIXTURES / 'configs/legacy/takamori_aiko_reception_of_smiles.json').read_text())

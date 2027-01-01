@@ -35,6 +35,9 @@ class WindowsDefaultsTests(unittest.TestCase):
         self.assertEqual(windows['tools']['dotnet_root'], str(Path('C:/Program Files') / 'dotnet'))
         self.assertTrue(windows['tools']['assetstudio_executable'].endswith('AssetStudioModCLI.exe'))
         self.assertEqual(windows['tools']['fbx_zlib_preload'], '')
+        self.assertEqual(windows['tools']['unity_executable'],
+                         str(Path('C:/Program Files') / 'Unity/Hub/Editor/2022.3.22f1/Editor/Unity.exe'))
+        self.assertTrue(windows['tools']['unity_executable'].endswith('Unity.exe'))
         self.assertTrue(windows['blender']['primary_executable'].endswith('blender.exe'))
         self.assertEqual(windows['blender']['primary_executable'],
                          windows['blender']['secondary_executable'])
@@ -59,13 +62,17 @@ class WindowsDefaultsTests(unittest.TestCase):
             appdata = Path(td) / 'AppData/Roaming'
             user_defaults = appdata / 'character_pipeline' / 'defaults.json'
             user_defaults.parent.mkdir(parents=True)
-            user_defaults.write_text(json.dumps({'unity': {'target_version': '2099.2.2'}}),
-                                     encoding='utf-8-sig')
+            custom_unity = appdata / 'Unity/Editor/Unity.exe'
+            user_defaults.write_text(json.dumps({
+                'unity': {'target_version': '2099.2.2'},
+                'tools': {'unity_executable': str(custom_unity)},
+            }), encoding='utf-8-sig')
             env = {'APPDATA': str(appdata)}
             with mock.patch.object(config, 'IS_WINDOWS', True), \
                  mock.patch.dict(os.environ, env, clear=True):
                 defaults = config.load_defaults()
             self.assertEqual(defaults['unity']['target_version'], '2099.2.2')
+            self.assertEqual(defaults['tools']['unity_executable'], str(custom_unity.resolve()))
             self.assertEqual(defaults['tools']['python'], 'python')
             self.assertEqual(defaults['tools']['fbx_zlib_preload'], '')
             self.assertTrue(defaults['tools']['assetstudio_executable'].lower().endswith(
@@ -78,7 +85,8 @@ class WindowsDefaultsTests(unittest.TestCase):
             (override_dir / 'bin').mkdir(parents=True)
             override = override_dir / 'defaults.json'
             text = json.dumps({
-                'tools': {'assetstudio_executable': 'bin/AssetStudioModCLI.exe'},
+                'tools': {'assetstudio_executable': 'bin/AssetStudioModCLI.exe',
+                          'unity_executable': 'unity/Editor/Unity.exe'},
                 'blender': {'primary_executable': 'blender/blender.exe'},
                 'source': {'shared_shader_root': '../shaders'},
             })
@@ -86,6 +94,8 @@ class WindowsDefaultsTests(unittest.TestCase):
             defaults = config.load_defaults(override)
             self.assertEqual(defaults['tools']['assetstudio_executable'],
                              str((override_dir / 'bin/AssetStudioModCLI.exe').resolve()))
+            self.assertEqual(defaults['tools']['unity_executable'],
+                             str((override_dir / 'unity/Editor/Unity.exe').resolve()))
             self.assertEqual(defaults['blender']['primary_executable'],
                              str((override_dir / 'blender/blender.exe').resolve()))
             self.assertEqual(defaults['source']['shared_shader_root'],
@@ -241,7 +251,7 @@ class DoctorTests(unittest.TestCase):
             self.assertEqual(report['status'], 'PASSED')
             names = [c['name'] for c in report['checks']]
             for expected in ('python', 'platform', 'defaults', 'templates', 'shared_shader_root',
-                             'source_root', 'assetstudio', 'dotnet', 'blender'):
+                             'source_root', 'assetstudio', 'dotnet', 'blender', 'unity_executable'):
                 self.assertIn(expected, names)
             text = doctor.format_doctor_report(report)
             self.assertIn('[OK] python:', text)
@@ -271,6 +281,30 @@ class DoctorTests(unittest.TestCase):
             self.assertIn('[WARN] source_root:', text)
             self.assertIn('Defaults precedence:', text)
             self.assertIn('--defaults PATH', text)
+
+    def test_doctor_unity_executable_check_reports_configured_path_and_hint(self):
+        with tempfile.TemporaryDirectory(prefix='p12_unity_') as td:
+            td = Path(td)
+            cfg = {'_path': None, 'unity': {'target_version': '2022.3.22f1'},
+                   'tools': {'unity_executable': str(td / 'missing/Unity')}}
+            missing = doctor._check_unity(cfg)
+            self.assertFalse(missing['ok'])
+            self.assertEqual(missing['configured'], str(td / 'missing/Unity'))
+            self.assertTrue(missing['resolved'].endswith('Unity'))
+            self.assertIn('tools.unity_executable', missing['hint'])
+            self.assertEqual(missing['target_version'], '2022.3.22f1')
+            exe = td / ('Unity.exe' if os.name == 'nt' else 'Unity')
+            exe.write_bytes(b'unity')
+            cfg['tools']['unity_executable'] = str(exe)
+            present = doctor._check_unity(cfg)
+            self.assertTrue(present['ok'])
+            self.assertEqual(present['resolved'], str(exe.resolve()))
+            self.assertNotIn('hint', present)
+            cfg['tools']['unity_executable'] = ''
+            blank = doctor._check_unity(cfg)
+            self.assertFalse(blank['ok'])
+            self.assertEqual(blank['detail'], 'not configured')
+            self.assertIn('tools.unity_executable', blank['hint'])
 
     def test_doctor_assetstudio_check_requires_runnable_executable(self):
         with tempfile.TemporaryDirectory(prefix='p12_as_') as td:
@@ -331,6 +365,13 @@ class WindowsSetupScriptTests(unittest.TestCase):
         self.assertIn('-BlenderExe', script)
         self.assertIn('-BlenderUrl', script)
         self.assertIn('$BlenderUrl', script)
+        self.assertIn('-UnityExe', script)
+        self.assertIn('-UnityVersion', script)
+        self.assertIn('function Find-UnityEditor', script)
+        self.assertIn('Unity\\Hub\\Editor', script)
+        self.assertIn('Unity\\Editor\\Unity.exe', script)
+        self.assertIn('unity_executable', script)
+        self.assertIn('$UnityPath', script)
         self.assertIn('7545c1e6e505297e8ba63d2cd6939daeba6c90c91946a8f6b7ef741e334b8005', script)
         self.assertIn('06189FCEE753F9DF73FF5928AA93B0CA35D764CB18DDEACE0FF21660A3E86C0A', script)
         self.assertIn('$ProgressPreference = \'SilentlyContinue\'', script)
@@ -356,6 +397,11 @@ class WindowsSetupScriptTests(unittest.TestCase):
         standalone = json.loads((PIPELINE / 'examples/windows/defaults.standalone.windows.json').read_text())
         self.assertEqual(standalone['tools']['assetstudio_executable'],
                          '../../tools/AssetStudioModCli/AssetStudioModCLI.exe')
+        self.assertTrue(standalone['tools']['unity_executable'].endswith(
+            'Unity/Hub/Editor/2022.3.22f1/Editor/Unity.exe'))
+        repo_example = json.loads((PIPELINE / 'examples/windows/defaults.windows.json').read_text())
+        self.assertTrue(repo_example['tools']['unity_executable'].endswith(
+            'Unity/Hub/Editor/2022.3.22f1/Editor/Unity.exe'))
         # shared_shader_root is intentionally omitted so the packaged default 'shaders'
         # self-references <repo>/shaders when present or packaged templates/shaders.
         self.assertNotIn('source', standalone)

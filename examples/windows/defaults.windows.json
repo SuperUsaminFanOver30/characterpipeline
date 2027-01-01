@@ -2,7 +2,8 @@
   "tools": {
     "python": "python",
     "assetstudio_executable": "../../../AssetStudioModCli/AssetStudioModCLI.exe",
-    "dotnet_root": "C:/Program Files/dotnet"
+    "dotnet_root": "C:/Program Files/dotnet",
+    "unity_executable": "C:/Program Files/Unity/Hub/Editor/2022.3.22f1/Editor/Unity.exe"
   },
   "blender": {
     "primary_executable": "../../../blender-5.3.1-windows-x64/blender.exe",

@@ -90,13 +90,23 @@ class SharedEmitPrimitiveTests(unittest.TestCase):
         variant = mapping['variants'][0]
         fbx_rel = variant['fbxAssetPath']
         fbx_meta_rel = fbx_rel + '.meta'
-        self.assertEqual(UE.render_fbx_meta(variant['fbxGuid'], variant['slots']),
-                         (proj / fbx_meta_rel).read_text())
+        rendered_fbx_meta = UE.render_fbx_meta(variant['fbxGuid'], variant['slots'])
+        self.assertIn('    isReadable: 1\n', rendered_fbx_meta)
+        self.assertIn('    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 1\n',
+                      rendered_fbx_meta)
+        expected_fixture_meta = (proj / fbx_meta_rel).read_text()
+        expected_fixture_meta = expected_fixture_meta.replace(
+            '    isReadable: 0\n', '    isReadable: 1\n', 1).replace(
+            '    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 0\n',
+            '    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 1\n', 1)
+        self.assertEqual(rendered_fbx_meta, expected_fixture_meta)
         prefab_rel = variant['prefabAssetPath']
         self.assertEqual(UE.render_prefab_yaml(prefab_rel, variant['fbxGuid'], root_seed='m14-prefab-root::'),
                          (proj / prefab_rel).read_text())
         self.assertIn(fbx_meta_rel, manifest['files'])
         self.assertIn(prefab_rel, manifest['files'])
+        self.assertIn('isReadable: 1', rendered_fbx_meta)
+        self.assertIn('legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 1', rendered_fbx_meta)
 
 
 @requires_fixtures

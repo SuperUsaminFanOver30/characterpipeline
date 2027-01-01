@@ -60,11 +60,11 @@ class ConfigGeneratorFacadeTests(unittest.TestCase):
             ('standard', fixture_rel('models/Takamori Aiko/Reception Of Smiles'),
              fixture_rel('runs/m10_aiko'), 'standard',
              '54fe0c95e7f9a2dcebc30ed6c26965f11a35bdc974b0f3898304874bde137598',
-             '4d590e232b4e750981a830d3a691d2c69184a9f94d17d746936804b6e110a609'),
+             '9278f906d9ed4cd840ab657b5600849244a4817d07d55f6bf1535c8a70b0c81c'),
             ('hq_only', fixture_rel('models/Tada Riina/Dear My Music'),
              fixture_rel('runs/m12_riina'), 'hq-only',
              '6376dca76a3954a50147808ec50c69bdd0976eb4564d834f9d2f48d36065fa39',
-             '87eea8659d8bb184ecc910ef258445c371fcd8592d265bf6031350897abd6518'),
+             '55aa918b2e012ab033a350e0c1490892571be8b84ba4882ec940357492d34b04'),
         )
         for label, source_rel, run_rel, profile, draft_hash, report_hash in cases:
             with self.subTest(label=label):

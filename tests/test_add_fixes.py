@@ -196,7 +196,12 @@ class M16FixTests(unittest.TestCase):
                 m14_guids = {rel: rec['guid'] for rel, rec in m14['files'].items() if rec.get('guid')}
                 ab_guids = {rel: rec['guid'] for rel, rec in ab['takamori_aiko_reception_of_smiles']['files'].items()
                             if rec.get('guid')}
-                self.assertEqual(m14_guids, ab_guids)
+                for rel, guid in m14_guids.items():
+                    self.assertEqual(ab_guids.get(rel), guid, rel)
+                # New shared format adds tracked Avatar Setup config sidecars (and their metas).
+                self.assertTrue(any('AvatarSetupConfig_' in rel for rel in ab_guids if rel not in m14_guids))
+                self.assertTrue(any('AvatarSetupConfig_Base.json' in rel for rel in ab_guids))
+                self.assertTrue(any('AvatarSetupConfig_HQ.json' in rel for rel in ab_guids))
 
     def test_black_forest_roundtrip_uses_config_max_influences(self):
         report = BLACK_WORK / 'stages/03_geometry/reports/roundtrip_base.json'

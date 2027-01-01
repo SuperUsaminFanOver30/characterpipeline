@@ -92,7 +92,9 @@ class M13ConfigCleanupTests(unittest.TestCase):
             raw = json.loads(path.read_text())
             loaded = load_config(path)
             clean = {k: v for k, v in loaded.items() if not k.startswith('_')}
-            self.assertEqual(clean, raw, name)
+            expected = copy.deepcopy(raw)
+            expected.setdefault('tools', {})['unity_executable'] = load_defaults()['tools']['unity_executable']
+            self.assertEqual(clean, expected, name)
             self.assertEqual(loaded['geometry']['variant_prefixes'], {'base': base_pref, 'hq': hq_pref})
             self.assertEqual(loaded['animation']['guid_prefix'], anim_seed)
             self.assertEqual(loaded['names']['namespace'], 'M8Prototype')

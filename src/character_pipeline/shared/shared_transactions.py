@@ -8,8 +8,8 @@ import re
 import shutil
 from pathlib import Path
 
-from character_pipeline.configuration.config import bundled_unity_template_project, load_config
-from character_pipeline.core.util import ROOT, ensure_workspace, read_json, resolve_user_path, run_command, sha256_file, stable_guid, workspace_root, write_json, write_text, path_for_io, extended_path, remove_tree
+from character_pipeline.configuration.config import bundled_unity_template_project, load_config, load_defaults
+from character_pipeline.core.util import ROOT, ensure_workspace, read_json, resolve_config_path, resolve_user_path, run_command, sha256_file, stable_guid, workspace_root, write_json, write_text, path_for_io, extended_path, remove_tree
 from character_pipeline.add.unity_emit import render_meta
 from character_pipeline.shared.shared_candidate import _atomic_copy_file, _atomic_write_bytes, _build_costume_candidate, _build_migration_record, _candidate_staging_dir, _copy_stream, _diff_file_sets, _validate_candidate_config
 from character_pipeline.shared.shared_avatar_setup import AVATAR_SETUP_CONFIG_KIND, avatar_setup_config_rel, build_avatar_setup_config
@@ -609,6 +609,17 @@ def _shared_upgrade_impl(project=None, *, action: str = 'plan', templates_root=N
     }
 
 
+def _resolve_unity_executable(unity):
+    """Return the explicit CLI/API Unity override, else the configured default."""
+    if unity is not None and str(unity).strip():
+        return str(unity)
+    defaults = load_defaults()
+    raw = (defaults.get('tools') or {}).get('unity_executable')
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return str(resolve_config_path(raw, legacy_root=ROOT))
+
+
 def shared_prefab_migrate(project=None, *, action: str = 'plan', unity=None, timeout: int = 1800,
                           workspace=None, run_command_fn=None, validate_shared_project_fn=None,
                           write_json_fn=None) -> dict:
@@ -685,9 +696,11 @@ def _shared_prefab_migrate_impl(project=None, *, action: str = 'plan', unity=Non
         base_report['status'] = 'PASSED'
         base_report['already_current'] = True
         return base_report
-    if not unity or not str(unity).strip():
+    unity = _resolve_unity_executable(unity)
+    if not unity:
         raise SharedProjectError(
-            'shared-prefab-migrate --apply requires --unity <Unity executable>; '
+            'shared-prefab-migrate --apply requires --unity <Unity executable> or '
+            'tools.unity_executable in the defaults config; '
             'prefab creation is Unity-owned and existing user prefabs are never rewritten silently.',
             details={'code': 'UNITY_REQUIRED', 'operation': 'shared-prefab-migrate'})
 
@@ -1024,9 +1037,11 @@ def _shared_avatar_setup_impl(project=None, *, action: str = 'plan', unity=None,
     if not needs_setup:
         base_report.update({'status': 'PASSED', 'already_current': True})
         return base_report
-    if not unity or not str(unity).strip():
+    unity = _resolve_unity_executable(unity)
+    if not unity:
         raise SharedProjectError(
-            'shared-avatar-setup --apply requires --unity <Unity executable>; Unity Avatar Setup is executed in Unity Editor.',
+            'shared-avatar-setup --apply requires --unity <Unity executable> or '
+            'tools.unity_executable in the defaults config; Unity Avatar Setup is executed in Unity Editor.',
             details={'code': 'UNITY_REQUIRED', 'operation': 'shared-avatar-setup'})
 
     # Build snapshot of files this operation may modify or create.

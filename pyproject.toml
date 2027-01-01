@@ -22,6 +22,7 @@ character_pipeline = [
     "resources/templates/cs/*.tmpl",
     "resources/templates/shaders/*",
     "resources/templates/shared/editor/*",
+    "resources/templates/shared/avatar_setup/*",
     "resources/templates/shared/runtime/*",
     "resources/templates/unity/*",
     "resources/templates/unity_project/.gitignore",

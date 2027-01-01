@@ -127,6 +127,31 @@ class ExceptionExitCodeTests(unittest.TestCase):
                 args = parser.parse_args(argv)
                 self.assertEqual(args.workspace, str(td / 'ws'), argv)
 
+    def test_shared_unity_commands_pass_cli_override_or_none_for_config_default(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory(prefix='p27_unity_cli_') as td:
+            unity = Path(td) / 'Unity.exe'
+            unity.write_bytes(b'unity')
+            with mock.patch('character_pipeline.shared.shared_project.shared_avatar_setup',
+                            return_value={'status': 'PLAN'}) as setup_mock, \
+                 mock.patch('character_pipeline.shared.shared_project.shared_prefab_migrate',
+                            return_value={'status': 'PLAN'}) as migrate_mock:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(cli.main(['manual', 'shared-avatar-setup', '--project', td]), 0)
+                self.assertIsNone(setup_mock.call_args.kwargs['unity'])
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(cli.main(['manual', 'shared-avatar-setup', '--project', td,
+                                               '--unity', str(unity)]), 0)
+                self.assertEqual(setup_mock.call_args.kwargs['unity'], unity.resolve())
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(cli.main(['manual', 'shared-prefab-migrate', '--project', td,
+                                               '--apply']), 0)
+                self.assertIsNone(migrate_mock.call_args.kwargs['unity'])
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(cli.main(['manual', 'shared-prefab-migrate', '--project', td,
+                                               '--apply', '--unity', str(unity)]), 0)
+                self.assertEqual(migrate_mock.call_args.kwargs['unity'], unity.resolve())
+
     def test_forbidden_token_option_is_available_on_config_generating_commands(self):
         parser = cli.build_parser()
         choices = parser._subparsers._group_actions[0].choices
@@ -158,6 +183,7 @@ class ExceptionExitCodeTests(unittest.TestCase):
             'discover', 'plan', 'batch', 'validate', 'init-config', 'run',
             'shared-init', 'shared-sync', 'shared-plan', 'shared-remove',
             'shared-validate', 'shared-upgrade', 'shared-prefab-migrate',
+            'shared-avatar-setup',
         ])
         args = parser.parse_args(['manual', 'run', '--config', 'x', '--workspace', 'ws'])
         self.assertEqual((args.command, args.config, args.workspace), ('run', 'x', 'ws'))

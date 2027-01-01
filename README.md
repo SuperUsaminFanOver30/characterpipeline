@@ -11,6 +11,7 @@ This README is written for Windows users working from a standalone pipeline chec
 - .NET 10 runtime (`Microsoft.NETCore.App 10.x`), download: <https://dotnet.microsoft.com/download/dotnet/10.0>
 - PowerShell (the bootstrap script supports Windows PowerShell 5.1 and PowerShell 7+)
 - Optional: Blender 5.3.1 Windows x64 (the bootstrap downloads it by default)
+- Optional: Unity Editor 2022.3.22f1 (Unity Hub default install path is discovered by the bootstrap script; required for `shared-prefab-migrate` and `shared-avatar-setup`)
 
 The AssetStudioModCLI portable zip does **not** bundle the .NET runtime. Verify .NET before running:
 
@@ -32,7 +33,8 @@ The bootstrap script is non-destructive unless `-Force` is used. It:
 1. Creates `.venv\` and installs `character-pipeline` from this checkout.
 2. Downloads AssetStudioModCLI v0.20.0 portable into `tools\AssetStudioModCli\` and verifies its pinned SHA-256.
 3. Downloads Blender 5.3.1 Windows x64 into `tools\blender-5.3.1-windows-x64\` by default, verifies its pinned SHA-256, and flattens the official nested ZIP folder automatically.
-4. Writes UTF-8 (no BOM) user defaults to `%APPDATA%\character_pipeline\defaults.json`.
+4. Discovers a typical Unity Editor install (`Unity\Hub\Editor\<version>\Editor\Unity.exe` under Program Files, or `Unity\Editor\Unity.exe`) and records it as `tools.unity_executable`.
+5. Writes UTF-8 (no BOM) user defaults to `%APPDATA%\character_pipeline\defaults.json`.
 
 Useful options:
 
@@ -45,6 +47,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -SkipBlender
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -BlenderZip .\custom.zip -SkipBlenderChecksum
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -Force
+
+# Point setup at a specific Unity Editor executable or search version:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -UnityExe 'C:\Program Files\Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1 -UnityVersion '2022.3.22f1'
 ```
 
 After setup, run the CLI with the installed console script (recommended), or activate the virtual environment first:
@@ -102,6 +108,7 @@ $cp = '.\.venv\Scripts\character_pipeline.exe'
 - AssetStudio executable is present **and runnable** (`--help` with the configured `DOTNET_ROOT`)
 - `.NET 10` (`Microsoft.NETCore.App 10.x`) is installed
 - Blender is present and returns a version
+- The configured Unity Editor executable (`tools.unity_executable`) exists, with the target version and remediation hint (pass `--unity` to shared Unity commands to override it)
 - Shared shader root / source root existence and `.unity3d` contents
 
 If `shared_shader_root` has no local `shaders\*.unity3d` bundles, the default `shaders` self-references the packaged `resources\templates\shaders` directory for `doctor`/`plan`; actual pipeline stages can run with zero shared-shader bundles. A real `shaders\` folder with `.unity3d` bundles still takes precedence.
@@ -129,7 +136,8 @@ The bootstrap script writes the user defaults file with absolute paths. You can 
   "tools": {
     "python": "python",
     "assetstudio_executable": "C:/work/characterpipeline/tools/AssetStudioModCli/AssetStudioModCLI.exe",
-    "dotnet_root": "C:/Program Files/dotnet"
+    "dotnet_root": "C:/Program Files/dotnet",
+    "unity_executable": "C:/Program Files/Unity/Hub/Editor/2022.3.22f1/Editor/Unity.exe"
   },
   "blender": {
     "primary_executable": "C:/work/characterpipeline/tools/blender-5.3.1-windows-x64/blender.exe",
@@ -141,6 +149,7 @@ The bootstrap script writes the user defaults file with absolute paths. You can 
 Notes:
 
 - `dotnet_root` is the directory containing `dotnet.exe` (usually `C:/Program Files/dotnet`), **not** the AssetStudio folder.
+- `unity_executable` is the Unity Editor executable used by `shared-prefab-migrate --apply` and `shared-avatar-setup --apply` when `--unity <path>` is not supplied on the command line. `setup_windows.ps1` discovers typical Windows Unity Hub/Editor paths and writes it; a CLI `--unity` always takes precedence.
 - `source`/`shared_shader_root` may be omitted; the default `shaders` resolves to `<repo>\shaders` when present or to packaged `templates\shaders` otherwise (a generated config records the stable marker `templates/shaders` for the packaged fallback).
 - `fbx_zlib_preload` is POSIX-only and ignored on Windows.
 - Relative paths in an override file resolve against that override file's directory; use absolute paths in the `%APPDATA%` copy.
@@ -214,9 +223,12 @@ The other commands exist mainly for debugging, inspection, and manual control; t
 - `plan --config <config.json>` — validate a config and print the stage plan without writing outputs.
 - `run --config <config.json> [--output DIR]` — run the 8 stages directly without shared-project sync/export; useful for isolating a stage or output.
 - `validate --config <config.json> --output <dir>` — validate an existing run output.
-- `shared-init`, `shared-sync`, `shared-plan`, `shared-remove`, `shared-validate`, `shared-upgrade`, `shared-prefab-migrate` — low-level shared-project maintenance/debugging.
+- `shared-init`, `shared-sync`, `shared-plan`, `shared-remove`, `shared-validate`, `shared-upgrade`, `shared-prefab-migrate`, `shared-avatar-setup` — low-level shared-project maintenance/debugging. Drift validation allows VRChat Creator Companion/VPM files under `Packages/com.vrchat*/**`, `Packages/manifest.json`, `Packages/vpm-manifest.json`, `Packages/vpm-lock.json`, `Packages/.gitignore`, `Assets/VRCSDK/**`, `Assets/VRChatExamples/**`, and `Assets/Plugins/VRCSDK/**`, any untracked additions under `Packages/**`, user-editable `AvatarSetupConfig*.json` files/meta files, Unity/VRChat-saved character `.prefab` files, `.fbx.meta` import settings, and `.mat` material assets, plus `ProjectSettings/**` and `Packages/packages-lock.json`; IDE files (`.vscode/**`, `.idea/**`, `*.csproj`, `*.sln`, `*.user`, `*.suo`) and generated `Reports/avatar_setup/**` reports are ignored. Tracked pipeline-owned asset/code/shader/GUID drift remains forbidden.
   - `shared-prefab-migrate --plan` (default) reports costumes whose prefab layout is older than the current Unity-owned layout version without modifying files.
-  - `shared-prefab-migrate --apply --unity <UnityEditor>` explicitly runs `CharacterPipeline.EditorTools.CharacterPrefabBuilder.RebuildAllBatch`, rebuilds prefabs under Unity, validates root `Animator` binding, and updates manifest/PROVENANCE hashes atomically with rollback on failure. Shared sync/upgrade never rewrite user prefabs implicitly.
+  - `shared-prefab-migrate --apply [--unity <UnityEditor>]` explicitly runs `CharacterPipeline.EditorTools.CharacterPrefabBuilder.RebuildAllBatch`, rebuilds prefabs under Unity, validates root `Animator` binding, and updates manifest/PROVENANCE hashes atomically with rollback on failure. `--unity` overrides the configured `tools.unity_executable`. Shared sync/upgrade never rewrite user prefabs implicitly.
+  - `shared-avatar-setup --plan` (default) reports missing tracked `AvatarSetupConfig_<variant>.json` sidecars and whether the Unity Avatar Setup shared payload is installed.
+  - `shared-avatar-setup --apply [--unity <UnityEditor>]` runs the shared `CharacterPipeline.EditorTools.CharacterAvatarSetupBridge.RunAllBatch` flow (using `tools.unity_executable` unless `--unity` overrides it): Unity Avatar Setup Humanoid configuration for every active FBX, Unity prefab rebuild + Animator binding validation, then VRChat Avatar Descriptor/ViewPosition setup. It also enforces VRChat-required FBX mesh settings (`Read/Write Enabled`, `Legacy Blendshape Normals`) and adds the VRChat `PipelineManager` component to avatar prefab roots when the SDK is installed. Reports, hashes and manifests are updated atomically with rollback on failure; `--plan` writes nothing; add `--force` to re-run when already marked configured (for example after installing the VRChat SDK). Shared sync/upgrade never rewrite avatars/descriptors implicitly.
+  - New shared syncs include `Assets/Characters/<id>/AvatarSetupConfig_<variant>.json` and the tracked Unity Avatar Setup Editor scripts under `Assets/CharacterPipeline/Editor/UnityAvatarSetup/` plus `CharacterAvatarSetupBridge.cs`.
 - `cache-info`, `cache-prune` — inspect/prune regenerable cache entries.
 - `discover`, `init-config`, and `plan` are read-only on the source; `run`/`add` write outputs/caches.
 
@@ -234,7 +246,7 @@ python scripts\validate_workspace.py --workspace $ws
 
 - **Long paths (`LongPathsEnabled = 0`):** Python file reads/writes, cache operations, and cleanup use `\\?\` extended paths where needed, but third-party tools can still be sensitive to deep dump trees. If AssetStudio or Blender reports path errors, use a short workspace root such as `--workspace C:\cpws`.
 - **PowerShell script blocked:** run with `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1` (or use `-BlenderZip`/`-BlenderExe` after manual downloads).
-- **`doctor` fails a tool check:** edit `%APPDATA%\character_pipeline\defaults.json` (absolute paths), or pass `--defaults PATH`; rerun `& $cp doctor`.
+- **`doctor` fails a tool check:** edit `%APPDATA%\character_pipeline\defaults.json` (absolute paths), or pass `--defaults PATH`; rerun `& $cp doctor`. If Unity Editor is installed in a nonstandard location, set `tools.unity_executable` (or rerun `setup_windows.ps1 -Force -UnityExe <path>`).
 - **Config still `NOT_READY`:** `plan` lists `unresolved_human_review_fields`; replace those placeholders in your config.
 - **Existing output/config refused:** `init-config`/`add` intentionally avoid overwriting existing configs/reports/work directories; choose a fresh `--output`, `--config-out`, `--run-id`, or `--workspace`.
 - **Unity Editor validation / visuals:** generated Unity projects still require manual Unity Editor validation (`M8 Pipeline/Run Unity Editor Validator`) and visual inspection; these are reported as `NOT_TESTED` by the CLI.

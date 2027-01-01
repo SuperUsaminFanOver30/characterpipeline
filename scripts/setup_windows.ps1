@@ -4,6 +4,7 @@
 # If PowerShell blocks the script, run:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
 # Options: -BlenderZip <zip> | -BlenderExe <path> | -SkipBlender | -SkipBlenderChecksum | -BlenderUrl <url> | -ExpectedBlenderSha256 <hex>
+#          -UnityExe <path> | -UnityVersion <version>
 [CmdletBinding()]
 param(
     [switch]$Force,
@@ -12,6 +13,8 @@ param(
     [switch]$SkipDefaults,
     [switch]$SkipBlender,
     [string]$DotnetRoot = 'C:\Program Files\dotnet',
+    [string]$UnityExe = '',
+    [string]$UnityVersion = '2022.3.22f1',
     [string]$BlenderExe = '',
     [string]$BlenderZip = '',
     [string]$BlenderUrl = 'https://download.blender.org/release/Blender5.3/blender-5.3.1-windows-x64.zip',
@@ -38,6 +41,52 @@ $ShaderDir = Join-Path $RepoRoot 'shaders'
 $AssetStudioDir = Join-Path $ToolsDir 'AssetStudioModCli'
 $Version = 'v0.20.0'
 $AssetStudioUrl = "https://github.com/aelurum/AssetStudioMod/releases/download/$Version/AssetStudioModCLI_net10_portable.zip"
+
+function Find-UnityEditor {
+    param([string]$ExplicitPath, [string]$TargetVersion)
+    if ($ExplicitPath) {
+        $Resolved = [System.IO.Path]::GetFullPath($ExplicitPath)
+        if (-not (Test-Path $Resolved)) { throw "UnityExe not found: $Resolved" }
+        return $Resolved
+    }
+    $Roots = @()
+    if ($env:ProgramFiles) { $Roots += $env:ProgramFiles }
+    if (${env:ProgramFiles(x86)}) { $Roots += ${env:ProgramFiles(x86)} }
+    if ($env:ProgramW6432) { $Roots += $env:ProgramW6432 }
+    $Seen = @{}
+    $Candidates = New-Object System.Collections.Generic.List[string]
+    function Add-UnityCandidate {
+        param([string]$Path)
+        if (-not $Path) { return }
+        $Key = $Path.ToLowerInvariant()
+        if (-not $Seen.ContainsKey($Key)) {
+            $Seen[$Key] = $true
+            $Candidates.Add($Path)
+        }
+    }
+    $UniqueRoots = $Roots | Select-Object -Unique
+    if ($TargetVersion) {
+        foreach ($Root in $UniqueRoots) {
+            $Exact = Join-Path $Root "Unity\Hub\Editor\$TargetVersion\Editor\Unity.exe"
+            if (Test-Path $Exact) { Add-UnityCandidate $Exact }
+        }
+    }
+    foreach ($Root in $UniqueRoots) {
+        $Hub = Join-Path $Root 'Unity\Hub\Editor'
+        if (Test-Path $Hub) {
+            $Installed = Get-ChildItem -Path $Hub -Directory -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending
+            foreach ($Dir in $Installed) {
+                $Exe = Join-Path $Dir.FullName 'Editor\Unity.exe'
+                if (Test-Path $Exe) { Add-UnityCandidate $Exe }
+            }
+        }
+        $Standalone = Join-Path $Root 'Unity\Editor\Unity.exe'
+        if (Test-Path $Standalone) { Add-UnityCandidate $Standalone }
+    }
+    if ($Candidates.Count -gt 0) { return $Candidates[0] }
+    return ''
+}
 
 function Expand-ZipArchive {
     param([string]$ZipPath, [string]$Destination)
@@ -194,6 +243,13 @@ if (-not (Test-Path $BlenderPath)) {
     Write-Host "or pass -BlenderZip <zip> / -BlenderExe <path> / -SkipBlender / -BlenderUrl <url>, or set blender.primary_executable in your defaults override."
 }
 
+$UnityPath = Find-UnityEditor -ExplicitPath $UnityExe -TargetVersion $UnityVersion
+if ($UnityPath) {
+    Write-Host "Unity Editor: $UnityPath"
+} else {
+    Write-Host "Unity Editor $UnityVersion not found in typical Unity Hub/Editor locations (use -UnityExe <path> or set tools.unity_executable)."
+}
+
 $VenvDir = Join-Path $RepoRoot '.venv'
 if (-not $SkipInstall) {
     if (-not (Test-Path (Join-Path $VenvDir 'Scripts\python.exe'))) {
@@ -223,11 +279,15 @@ if (-not $SkipDefaults) {
         if (Test-Path $ShaderDir) {
             $Defaults['source'] = [ordered]@{ shared_shader_root = $ShaderDir }
         }
-        $Defaults['tools'] = [ordered]@{
+        $ToolsDefaults = [ordered]@{
             python = 'python'
             assetstudio_executable = (Join-Path $AssetStudioDir 'AssetStudioModCLI.exe')
             dotnet_root = $DotnetRoot
         }
+        if ($UnityPath) {
+            $ToolsDefaults['unity_executable'] = $UnityPath
+        }
+        $Defaults['tools'] = $ToolsDefaults
         $Defaults['blender'] = [ordered]@{
             primary_executable = $Blender
             secondary_executable = $Blender
@@ -241,6 +301,7 @@ if (-not $SkipDefaults) {
 $Missing = @()
 if (-not (Test-Path (Join-Path $AssetStudioDir 'AssetStudioModCLI.exe'))) { $Missing += 'AssetStudioModCLI.exe' }
 if (-not (Test-Path $BlenderPath)) { $Missing += "Blender ($BlenderPath)" }
+if (-not $UnityPath) { $Missing += "Unity Editor ($UnityVersion; pass -UnityExe <path> or set tools.unity_executable)" }
 if (-not (Test-Path $ShaderDir) -or -not (Get-ChildItem -Path $ShaderDir -Filter '*.unity3d' -ErrorAction SilentlyContinue)) {
     $Missing += "shared shader bundles ($ShaderDir\*.unity3d)"
 }

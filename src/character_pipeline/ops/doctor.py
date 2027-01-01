@@ -77,6 +77,12 @@ def _check_dotnet(cfg: dict) -> dict:
 def _check_tool(configured: str, cfg: dict, *, run_version: bool = False,
                 run_help: bool = False, env: dict | None = None,
                 hint: str = '') -> dict:
+    if configured is None or not str(configured).strip():
+        result = {'configured': configured, 'resolved': None, 'exists': False,
+                  'commands': {}, 'ok': False, 'detail': 'not configured'}
+        if hint:
+            result['hint'] = hint
+        return result
     resolved = resolve_config_path(configured, config_path=cfg.get('_path'), legacy_root=ROOT)
     result = {'configured': configured, 'resolved': str(resolved), 'exists': resolved.is_file(),
               'commands': {}, 'ok': resolved.is_file()}
@@ -105,6 +111,24 @@ def _check_tool(configured: str, cfg: dict, *, run_version: bool = False,
         result['detail'] = f'missing: {resolved}'
         if hint:
             result['hint'] = hint
+    return result
+
+
+def _check_unity(cfg: dict) -> dict:
+    tools = cfg.get('tools') or {}
+    target = (cfg.get('unity') or {}).get('target_version') or ''
+    configured = tools.get('unity_executable', '')
+    hint = (
+        'Install Unity Editor'
+        + (f' {target}' if target else '')
+        + ' and set tools.unity_executable in a defaults override'
+        ' (scripts/setup_windows.ps1 discovers typical Unity Hub/Editor install paths),'
+        ' or pass --unity <path> to shared Unity commands.'
+    )
+    result = _check_tool(configured, cfg, hint=hint)
+    result['target_version'] = target
+    if not result.get('ok') and result.get('exists') is False and not result.get('hint'):
+        result['hint'] = hint
     return result
 
 
@@ -194,7 +218,7 @@ def run_doctor(*, config_path=None, source=None) -> dict:
     effective = cfg if cfg is not None else loaded_defaults
     if effective is None:
         error_text = str(defaults_error or 'defaults unavailable')
-        for key in ('shared_shader_root', 'source_root', 'assetstudio', 'dotnet', 'blender'):
+        for key in ('shared_shader_root', 'source_root', 'assetstudio', 'dotnet', 'blender', 'unity_executable'):
             report[key] = {'ok': False, 'detail': error_text,
                            'hint': 'Fix the defaults override JSON and retry doctor.'}
         if isinstance(report.get('defaults'), dict):
@@ -247,6 +271,7 @@ def run_doctor(*, config_path=None, source=None) -> dict:
         blender_cfg.get('primary_executable', ''), effective, run_version=True,
         hint=(f'Download Blender 5.3.1 Windows x64 and place blender.exe at {blender_path}, '
               'or set blender.primary_executable in your defaults override.'))
+    report['unity_executable'] = _check_unity(effective)
     if config_check is not None and not config_check.get('ok'):
         config_check['hint'] = 'Fix the config JSON or pass a different --config PATH.'
     report['config'] = config_check
@@ -258,7 +283,7 @@ def run_doctor(*, config_path=None, source=None) -> dict:
 
 def _flatten_checks(report: dict) -> list[dict]:
     keys = ('python', 'platform', 'defaults', 'templates', 'shared_shader_root',
-            'source_root', 'assetstudio', 'dotnet', 'blender')
+            'source_root', 'assetstudio', 'dotnet', 'blender', 'unity_executable')
     checks = []
     for key in keys:
         item = report.get(key)

@@ -183,6 +183,8 @@ class WheelPackagingTests(unittest.TestCase):
                             'character_pipeline/resources/templates/cs/controller.cs.tmpl',
                             'character_pipeline/resources/templates/shaders/shader_registry.json',
                             'character_pipeline/resources/templates/shared/runtime/CharacterPrototypeController.cs',
+                            'character_pipeline/resources/templates/shared/avatar_setup/AvatarSetupAutomation.cs',
+                            'character_pipeline/resources/templates/shared/editor/CharacterAvatarSetupBridge.cs',
                             'character_pipeline/resources/templates/unity/PrototypeScene.unity.tmpl',
                             'character_pipeline/resources/templates/unity_project/.gitignore',
                             'character_pipeline/resources/templates/unity_project/ProjectSettings/ProjectVersion.txt',
